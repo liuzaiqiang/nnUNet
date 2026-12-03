@@ -26,3 +26,5 @@
 
 
 16. 复核后台与串行调度：仅调整 sh/nnunet_common.sh、sh/run_seed_queue.sh 及文档。Conda 探测移入后台；nohup 前忽略 HUP；同项目本机同训练 GPU 标识的队列 flock 互斥；wait 后检查阶段同组残留进程，异常强制停止。模型、Trainer、训练参数、TopN、数据集、原生 CLI 及指标 Python 文件未修改。
+
+17. 取消多种子队列的重复 seed 拒绝逻辑，保留数值范围校验。按运行序号生成独立回执目录，results.tsv 增加 run_index，队列日志增加序号，保留重复种子原顺序。原生训练目录的时间戳/随机后缀及调度、TopN、网络和训练参数不变。

@@ -13,7 +13,7 @@ export QUEUE_TEST="${QUEUE_TEST:-0}"
 # 必须明确授权长训练；队列不能绕过单次训练入口的保护。
 [[ "${ALLOW_FORMAL_TRAIN:-0}" == 1 ]] || { echo '请先完成环境/数据验收，再设置 ALLOW_FORMAL_TRAIN=1' >&2; exit 2; }
 [[ "$CONTINUE_ON_ERROR" =~ ^[01]$ && "$QUEUE_TEST" =~ ^[01]$ ]] || exit 2
-# 固定同一模型、同一 fold、相同超参数和数据；仅改变训练种子。队列从头训练，不接收恢复 RUN_DIR。
+# 固定同一模型、同一 fold、相同超参数和数据；按参数顺序使用种子，允许重复。队列从头训练，不接收恢复 RUN_DIR。
 [[ "${MODE:-train}" == train && -z "${RUN_DIR:-}" ]] || { echo '队列只接受新训练，不接受 MODE=resume/validate 或 RUN_DIR' >&2; exit 2; }
 # 测试只能用预先约定的原生 best/final，不根据 TopN 的外部指标选权重。
 export CHECKPOINT_NAME="${CHECKPOINT_NAME:-checkpoint_best.safetensors}"
@@ -45,12 +45,9 @@ if [[ "$DATASET_KEY" == synapse ]]; then
 else
   [[ "$FOLD" == 0 ]] || exit 2
 fi
-# 完整验证所有种子后才启动第一轮。禁止重复，避免统计时将同一随机种子当成独立重复实验。
-declare -A SEEN=()
+# 完整验证所有种子格式后才启动第一轮。同一 seed 可出现任意多次，每个位置均为新实验，不去重。
 for seed in "$@"; do
   [[ "$seed" =~ ^(0|[1-9][0-9]{0,9})$ ]] && (( seed <= 4294967295 )) || { echo "非法 seed: $seed" >&2; exit 2; }
-  [[ ! -v "SEEN[$seed]" ]] || { echo "重复 seed: $seed" >&2; exit 2; }
-  SEEN[$seed]=1
 done
 # 队列互斥按本机、当前项目及训练 GPU 的首个可见设备标识；不同 GPU 可分别排队。
 # 这是本项目队列的防重复提交保护，不是全机 GPU 调度器，不覆盖独立手动训练。
@@ -107,7 +104,7 @@ if ! flock -n 9; then
 fi
 printf '[QUEUE LOCK] host=%s gpu=%s\n' "$QUEUE_HOST" "$QUEUE_GPU"
 printf '[QUEUE START] dataset=%s fold=%s seeds=%s test=%s purpose=%s\n' "$DATASET_KEY" "$FOLD" "$*" "$QUEUE_TEST" "${RUN_PURPOSE:-}"
-printf 'seed\ttrain_status\ttest_status\trun_dir\ttrain_log\ttest_log\ttest_output\n' > "$QUEUE_DIR/results.tsv"
+printf 'seed\ttrain_status\ttest_status\trun_dir\ttrain_log\ttest_log\ttest_output\trun_index\n' > "$QUEUE_DIR/results.tsv"
 # 记录不可变的种子顺序；单次 config.json 仍是训练超参数和划分的权威记录。
 printf '%s\n' "$@" > "$QUEUE_DIR/seeds.txt"
 read_receipt() {
@@ -121,7 +118,7 @@ run_stage() {
   setsid env NNUNET_QUEUE_SYNC=1 QUEUE_RECEIPT_DIR="$receipt" MODE=train "$@" \
     bash "$SCRIPT_DIR/start_${stage}_${DATASET_KEY}.sh" &
   ACTIVE_PID=$!
-  printf '[STAGE] seed=%s stage=%s pid=%s receipt=%s\n' "$SEED" "$stage" "$ACTIVE_PID" "$receipt"
+  printf '[STAGE] run_index=%s seed=%s stage=%s pid=%s receipt=%s\n' "$RUN_INDEX" "$SEED" "$stage" "$ACTIVE_PID" "$receipt"
   stage_pid="$ACTIVE_PID"
   if wait "$stage_pid"; then rc=0; else rc=$?; fi
   # wait 只能保证直接子进程退出；异常时其增强/推理子进程可能仍在同一进程组。
@@ -151,15 +148,19 @@ run_stage() {
   return "$rc"
 }
 FAILED=0
+RUN_INDEX=0
 for seed in "$@"; do
+  RUN_INDEX=$((RUN_INDEX + 1))
   export SEED="$seed"
-  SEED_DIR="$QUEUE_DIR/seed_$SEED"
+  # 序号区分每一次运行；即使 seed 相同，也不会复用上一任务的回执目录或日志。
+  printf -v RUN_TAG 'run_%04d_seed_%s' "$RUN_INDEX" "$SEED"
+  SEED_DIR="$QUEUE_DIR/$RUN_TAG"
   mkdir "$SEED_DIR"
   train_status=0
   test_status=SKIPPED
   run_dir=""
   test_output=""
-  echo "[QUEUE] start seed=$SEED $(date -Is)"
+  echo "[QUEUE] start run_index=$RUN_INDEX seed=$SEED $(date -Is)"
   if run_stage train "$SEED_DIR/train"; then
     run_dir="$(read_receipt "$SEED_DIR/train/run_dir.path")"
     # 原生 graceful exit 有可能返回0但只留下 latest；必须存在 final 才认定完整训练结束。
@@ -187,8 +188,8 @@ for seed in "$@"; do
   fi
   train_log="$(read_receipt "$SEED_DIR/train/job.log.path")"
   test_log="$(read_receipt "$SEED_DIR/test/job.log.path")"
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$SEED" "$train_status" "$test_status" "$run_dir" "$train_log" "$test_log" "$test_output" >> "$QUEUE_DIR/results.tsv"
-  echo "[QUEUE] seed=$SEED train=$train_status test=$test_status run_dir=$run_dir"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$SEED" "$train_status" "$test_status" "$run_dir" "$train_log" "$test_log" "$test_output" "$RUN_INDEX" >> "$QUEUE_DIR/results.tsv"
+  echo "[QUEUE] run_index=$RUN_INDEX seed=$SEED train=$train_status test=$test_status run_dir=$run_dir"
   if [[ "$train_status" != 0 || ( "$test_status" != 0 && "$test_status" != SKIPPED ) ]]; then
     FAILED=1
     if [[ "$CONTINUE_ON_ERROR" == 0 ]]; then
