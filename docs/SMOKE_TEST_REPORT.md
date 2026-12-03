@@ -86,3 +86,5 @@
 ## 启动溯源验证
 
 隔离 CPU 环境实际执行新增 launch_metadata.py：py_compile 通过；相同 JSON 双写、中文和空格及等号参数、seed=0、精确 argv、测试权重 SHA-256、原 config 不被修改、Git/GPU 可选探测缺失不阻塞记录均通过。没有执行真实 GPU 训练、推理或完整数据集验收。后续 Shell 联动检查单独记录。
+
+公共 Shell 去除注释及空行的执行代码 FNV-1a=0x022fbfcb，与隔离容器重建版本一致，bash -n PASS。新增 Python 文件 git hash-object=6e15bcfdd52b77507fcb2f048a8e0b1de2b81425，与远程 blob 一致。通过实际后台 worker 与模拟原生 CLI 联动验证 Synapse/ColonDB 的 train/test、Synapse prepare 均生成启动记录；训练/测试双写 JSON 一致、退出状态一致、实际测试参数及权重哈希正确、首次训练配置未覆盖、非 Synapse 不记录其他 TopN 参数。模拟预测失败19仍保留 JSON 和本地退出状态，PASS。一次长测试工具超时中断，未将其中的模拟训练失败场景计为通过；早期缺少权重的测试失败仅有原始日志和退出码，符合设计。真实 GPU、完整队列和 Conda 环境未运行。
