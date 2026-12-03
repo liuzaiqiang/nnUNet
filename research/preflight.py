@@ -1,0 +1,98 @@
+"""科研入口的结构性预检，不导入 torch、不读取测试标签、不执行训练。"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+from datetime import datetime
+import tempfile
+
+LABELS = {
+    "synapse": {"background": 0, "aorta": 1, "gallbladder": 2, "left kidney": 3,
+                "right kidney": 4, "liver": 5, "pancreas": 6, "spleen": 7, "stomach": 8},
+    "colondb": {"background": 0, "polyp": 1},
+}
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+def read_json(path):
+    with path.open(encoding="utf-8") as stream:
+        return json.load(stream)
+
+def label_ids(folder, ending):
+    require(folder.is_dir(), f"缺少目录: {folder}")
+    files = sorted(folder.glob("*" + ending))
+    require(all(p.is_file() and p.stat().st_size > 0 for p in files), f"空文件或损坏链接: {folder}")
+    return {p.name[:-len(ending)] for p in files}
+
+def image_ids(folder, ending):
+    ids = label_ids(folder, ending)
+    require(all(i.endswith("_0000") for i in ids), f"当前入口要求单文件 CT 或 RGB，每个 case 必须以 _0000 结尾: {folder}")
+    return {i[:-5] for i in ids}
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("dataset")
+    parser.add_argument("kind", choices=LABELS)
+    parser.add_argument("action", choices=["prepare", "train", "reserve"])
+    args = parser.parse_args()
+    raw = Path(os.environ["nnUNet_raw"]) / args.dataset
+    prep = Path(os.environ["nnUNet_preprocessed"]) / args.dataset
+    dataset = read_json(raw / "dataset.json")
+    require(dataset["labels"] == LABELS[args.kind], f"类别映射不匹配: {dataset['labels']}")
+    ending = dataset["file_ending"]
+    require(ending == (".nii.gz" if args.kind == "synapse" else ".png"), "请使用真实空间 NIfTI 或无损 PNG 原生数据")
+    channels = set(dataset["channel_names"])
+    require(channels == ({"0"} if args.kind == "synapse" else {"0", "1", "2"}), "输入通道配置不符")
+    train = image_ids(raw / "imagesTr", ending)
+    labels = label_ids(raw / "labelsTr", ending)
+    test = image_ids(raw / "imagesTs", ending)
+    require(train and test and train == labels, "训练图像与标签必须一一对应，测试集必须非空")
+    require(len(train) == dataset["numTraining"], "numTraining 与实际训练案例数量不同")
+    require(not train & test, "训练/验证候选与测试 case ID 重叠")
+    split_path = prep / "splits_final.json"
+    split_bytes = split_path.read_bytes()
+    splits = json.loads(split_bytes)
+    require(isinstance(splits, list) and len(splits) == 1, "本实验要求唯一预先固定的 fold 0")
+    split = splits[0]
+    tr, va = split["train"], split["val"]
+    require(isinstance(tr, list) and isinstance(va, list), "split 必须为列表")
+    require(all(isinstance(x, str) for x in tr + va), "case ID 必须为字符串")
+    require(tr and va and len(set(tr)) == len(tr) and len(set(va)) == len(va), "空划分或重复 case")
+    require(not set(tr) & set(va) and set(tr) | set(va) == train, "划分重叠或与 imagesTr 不完全一致")
+    require(not (set(tr) | set(va)) & test, "测试集进入训练或验证")
+    if args.action == "prepare":
+        print(f"结构预检: train={len(tr)} val={len(va)} test={len(test)} split_sha256={hashlib.sha256(split_bytes).hexdigest()}")
+        return
+    plans_path = prep / "nnUNetPlans.json"
+    plans = read_json(plans_path)
+    config = plans["configurations"]["2d"]
+    patch = config["patch_size"]
+    batch = config["batch_size"]
+    require(len(patch) == 2 and all(type(x) is int and x > 0 for x in patch), "2d patch 配置不合法")
+    require(type(batch) is int and batch > 0, "batch_size 不合法")
+    require((prep / config["data_identifier"]).is_dir(), "缺少 2d 预处理目录")
+    if args.action == "train":
+        print(f"原生 plans: patch={patch}, batch={batch}; 结构预检通过，尚未证明内容或 GPU 正确")
+        return
+    # 只使用本分支固定的原生默认 Trainer 的实质参数，避免把用户未生效的 shell 变量写进路径。
+    root = Path(os.environ.get("OUTPUT_ROOT", "model_pth")).resolve()
+    run_base = root / args.dataset / "config_2d" / ("patch_" + "x".join(map(str, patch))) / f"batch_{batch}" / "epochs_1000" / "lr_0.01" / "fold_0"
+    run_base.mkdir(parents=True, exist_ok=True)
+    run = Path(tempfile.mkdtemp(prefix=datetime.now().strftime("%Y%m%d%H%M%S_"), dir=run_base))
+    metadata = {"dataset": args.dataset, "kind": args.kind, "configuration": "2d", "patch_size": patch,
+                "batch_size": batch, "epochs": 1000, "initial_lr": 0.01, "fold": 0,
+                "split_sha256": hashlib.sha256(split_bytes).hexdigest(),
+                "plans_sha256": hashlib.sha256(plans_path.read_bytes()).hexdigest(),
+                "dataset_json_sha256": hashlib.sha256((raw / "dataset.json").read_bytes()).hexdigest(),
+                "train": tr, "val": va, "test": sorted(test),
+                "git_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+                "selection": "native validation EMA pseudo Dice", "status": "UNVALIDATED"}
+    (run / "config.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(run)
+
+if __name__ == "__main__":
+    main()

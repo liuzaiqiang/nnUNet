@@ -1,0 +1,6 @@
+# 复现配置（初步）
+
+Python >=3.11；torch>=2.1.2,!=2.9.*；dynamic-network-architectures>=0.4.4,<0.5；acvl-utils>=0.2.8,<0.3；其他依赖以 pyproject.toml 为准。独立环境 pip install -e .，不修改 EMCAD 环境。
+原生 Trainer 1000 epoch，LR 0.01，WD 3e-5，SGD Nesterov momentum 0.99，PolyLR，深监督，250/50 次训练/验证迭代。2d 的 batch、patch、spacing、网络层数均由 Plans 决定。固定 224×224 的受控比较应另建实验配置，不可称为原生配置。
+默认随机初始化，官方预训练为可选；相对 PRETRAINED_WEIGHT 从上四级 pretrained_pth 解析。未核实真实权重和 hash。随机种子控制尚未适配，不能声称多个独立 seed 已完成。
+默认使用单 fold 0；原生计划阶段包含 imagesTr 中训练和验证候选；不包含 imagesTs。如果要求验证完全不参与规划统计，需另行审计。默认 best 权重按验证 EMA pseudo Dice。预测默认保留 TTA；可预先固定 DISABLE_TTA=1。未实现统一 Dice/HD95 和速度统计。

@@ -12,7 +12,7 @@ import numpy as np
 def make_out_dirs(dataset_id: int, task_name="ACDC"):
     dataset_name = f"Dataset{dataset_id:03d}_{task_name}"
 
-    out_dir = Path(nnUNet_raw.replace('"', "")) / dataset_name
+    out_dir = Path(os.fspath(nnUNet_raw)) / dataset_name
     out_train_dir = out_dir / "imagesTr"
     out_labels_dir = out_dir / "labelsTr"
     out_test_dir = out_dir / "imagesTs"

@@ -13,6 +13,13 @@
 #    limitations under the License.
 
 import os
+from pathlib import Path
+
+# 默认以源码项目根目录为基准，而不是调用命令时的任意 cwd。共享原始/预处理数据只在明确执行准备流程时生成。
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+SHARED_ROOT = (PROJECT_DIR / '../../../../').resolve()
+DEFAULT_DATA_ROOT = SHARED_ROOT / 'data'
+DEFAULT_PRETRAINED_ROOT = SHARED_ROOT / 'pretrained_pth'
 
 """
 PLEASE READ documentation/setting_up_paths.md FOR INFORMATION TO HOW TO SET THIS UP
@@ -20,12 +27,13 @@ PLEASE READ documentation/setting_up_paths.md FOR INFORMATION TO HOW TO SET THIS
 
 
 class _EnvPath(os.PathLike):
-    def __init__(self, env_var_name: str, missing_message: str):
+    def __init__(self, env_var_name: str, missing_message: str, default=None):
         self.env_var_name = env_var_name
         self.missing_message = missing_message
+        self.default = default
 
     def get(self):
-        return os.environ.get(self.env_var_name)
+        return os.environ.get(self.env_var_name, self.default)
 
     def is_set(self) -> bool:
         return self.get() is not None
@@ -63,15 +71,18 @@ class _EnvPath(os.PathLike):
 nnUNet_raw = _EnvPath(
     'nnUNet_raw',
     "nnU-Net can only be used on data for which preprocessed files are already present on your system. "
-    "nnU-Net cannot be used for experiment planning and preprocessing like this. If this is not intended, "
+    "nnU-Net cannot be used for experiment planning and preprocessing like this. If this is not intended, ",
+    default=str(DEFAULT_DATA_ROOT / 'nnUNet_raw'),
 )
 nnUNet_preprocessed = _EnvPath(
     'nnUNet_preprocessed',
-    "nnU-Net cannot be used for preprocessing or training. If this is not intended, "
+    "nnU-Net cannot be used for preprocessing or training. If this is not intended, ",
+    default=str(DEFAULT_DATA_ROOT / 'nnUNet_preprocessed'),
 )
 nnUNet_results = _EnvPath(
     'nnUNet_results',
-    "nnU-Net cannot be used for training or inference. If this is not intended behavior, "
+    "nnU-Net cannot be used for training or inference. If this is not intended behavior, ",
+    default=str(PROJECT_DIR / 'model_pth'),
 )
 nnUNet_extTrainer = _EnvPath(
     'nnUNet_extTrainer',
