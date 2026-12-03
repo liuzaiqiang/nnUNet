@@ -14,6 +14,7 @@ from nnunetv2.training.dataloading.foreground_locations import (
     MMAP_KWARGS, ForegroundLocationsBase, announce_missing_store, get_foreground_locations)
 from nnunetv2.training.dataloading.utils import unpack_dataset
 from nnunetv2.utilities.serialization import load_properties, save_properties
+from nnunetv2.utilities.load_diagnostics import read_logged
 
 # Read-ahead threads per process for blosc2 versions that have read-ahead (blosc2.set_prefetch)
 BLOSC2_READ_AHEAD_THREADS = 4
@@ -312,7 +313,9 @@ class nnUNetBaseDataset(ABC):
         versions.
         """
         if self._foreground_locations is None:
-            self._foreground_locations = get_foreground_locations(self.source_folder)
+            self._foreground_locations = read_logged("foreground_locations.initialize", self.source_folder,
+                                                     get_foreground_locations, self.source_folder,
+                                                     detail="sampling store or legacy reader initialized; legacy case properties read separately")
         return self._foreground_locations
 
     def __getitem__(self, identifier):
@@ -367,22 +370,32 @@ class nnUNetDatasetNumpy(nnUNetBaseDataset):
         # fault per 4 kB, which is several times slower than copying the crop
         data_npy_file = join(self.source_folder, identifier + '.npy')
         if not isfile(data_npy_file):
-            data = np.load(join(self.source_folder, identifier + '.npz'))['data']
+            data_file = join(self.source_folder, identifier + '.npz')
+            data = read_logged("preprocessed.image.npz", data_file, lambda p: np.load(p)['data'], data_file,
+                               once_key=self.source_folder)
         else:
-            data = np.load(data_npy_file, mmap_mode='r')
+            data = read_logged("preprocessed.image.npy_open", data_npy_file, np.load, data_npy_file,
+                               mmap_mode='r', once_key=self.source_folder, detail="read-only mapping opened; patches read lazily")
 
         seg_npy_file = join(self.source_folder, identifier + '_seg.npy')
         if not isfile(seg_npy_file):
-            seg = np.load(join(self.source_folder, identifier + '.npz'))['seg']
+            seg_file = join(self.source_folder, identifier + '.npz')
+            seg = read_logged("preprocessed.label.npz", seg_file, lambda p: np.load(p)['seg'], seg_file,
+                              once_key=self.source_folder)
         else:
-            seg = np.load(seg_npy_file, mmap_mode='r')
+            seg = read_logged("preprocessed.label.npy_open", seg_npy_file, np.load, seg_npy_file,
+                              mmap_mode='r', once_key=self.source_folder, detail="read-only mapping opened; patches read lazily")
 
         if self.folder_with_segs_from_previous_stage is not None:
             prev_seg_npy_file = join(self.folder_with_segs_from_previous_stage, identifier + '.npy')
             if isfile(prev_seg_npy_file):
-                seg_prev = np.load(prev_seg_npy_file, mmap_mode='r')
+                seg_prev = read_logged("preprocessed.previous_label.npy_open", prev_seg_npy_file, np.load,
+                                       prev_seg_npy_file, mmap_mode='r', once_key=self.folder_with_segs_from_previous_stage,
+                                       detail="read-only mapping opened")
             else:
-                seg_prev = np.load(join(self.folder_with_segs_from_previous_stage, identifier + '.npz'))['seg']
+                prev_file = join(self.folder_with_segs_from_previous_stage, identifier + '.npz')
+                seg_prev = read_logged("preprocessed.previous_label.npz", prev_file, lambda p: np.load(p)['seg'],
+                                       prev_file, once_key=self.folder_with_segs_from_previous_stage)
         else:
             seg_prev = None
 
@@ -443,14 +456,20 @@ class nnUNetDatasetBlosc2(nnUNetBaseDataset):
         }
         data_b2nd_file = join(self.source_folder, identifier + '.b2nd')
 
-        data = blosc2.open(urlpath=data_b2nd_file, mode='r', dparams=dparams, **self.mmap_kwargs)
+        data = read_logged("preprocessed.image.b2nd_open", data_b2nd_file, blosc2.open,
+                                  urlpath=data_b2nd_file, mode='r', dparams=dparams,
+                                  once_key=self.source_folder, detail="frame opened; patches read lazily", **self.mmap_kwargs)
 
         seg_b2nd_file = join(self.source_folder, identifier + '_seg.b2nd')
-        seg = blosc2.open(urlpath=seg_b2nd_file, mode='r', dparams=dparams, **self.mmap_kwargs)
+        seg = read_logged("preprocessed.label.b2nd_open", seg_b2nd_file, blosc2.open,
+                                  urlpath=seg_b2nd_file, mode='r', dparams=dparams,
+                                  once_key=self.source_folder, detail="frame opened; patches read lazily", **self.mmap_kwargs)
 
         if self.folder_with_segs_from_previous_stage is not None:
             prev_seg_b2nd_file = join(self.folder_with_segs_from_previous_stage, identifier + '.b2nd')
-            seg_prev = blosc2.open(urlpath=prev_seg_b2nd_file, mode='r', dparams=dparams, **self.mmap_kwargs)
+            seg_prev = read_logged("preprocessed.previous_label.b2nd_open", prev_seg_b2nd_file, blosc2.open,
+                                  urlpath=prev_seg_b2nd_file, mode='r', dparams=dparams,
+                                  once_key=self.folder_with_segs_from_previous_stage, detail="frame opened; patches read lazily", **self.mmap_kwargs)
         else:
             seg_prev = None
 

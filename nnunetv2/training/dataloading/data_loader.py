@@ -15,6 +15,7 @@ except ImportError:  # threadpoolctl < 3.0
 from threadpoolctl import threadpool_limits
 
 from nnunetv2.paths import nnUNet_preprocessed
+from nnunetv2.utilities.load_diagnostics import load_notice
 from nnunetv2.training.dataloading.nnunet_dataset import nnUNetBaseDataset
 from nnunetv2.training.dataloading.nnunet_dataset import nnUNetDatasetBlosc2
 from nnunetv2.utilities.label_handling.label_handling import LabelManager
@@ -282,9 +283,11 @@ class nnUNetDataLoader(DataLoader):
                     bbox = [[i, j] for i, j in zip(bbox_lbs, bbox_ubs)]
 
                     # the segmentation(s) are read in the seg crop thread meanwhile (see _crop_segs_async)
-                    segs_cropped = _crop_segs_async(seg, seg_prev, bbox)
-                    data_cropped = torch.from_numpy(_writeable(crop_and_pad_nd(data, bbox, 0))).float()
-                    seg_cropped, seg_prev_cropped = segs_cropped.result()
+                    with load_notice("preprocessed.patch_read", f"{self._data.source_folder}/{i}",
+                                     once_key=id(self), detail="image and label crop materialized"):
+                        segs_cropped = _crop_segs_async(seg, seg_prev, bbox)
+                        data_cropped = torch.from_numpy(_writeable(crop_and_pad_nd(data, bbox, 0))).float()
+                        seg_cropped, seg_prev_cropped = segs_cropped.result()
                     seg_cropped = torch.from_numpy(seg_cropped).to(torch.int16)
                     if seg_prev_cropped is not None:
                         seg_prev_cropped = torch.from_numpy(seg_prev_cropped).to(torch.int16)

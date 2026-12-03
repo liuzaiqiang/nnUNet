@@ -9,6 +9,7 @@ from scipy.ndimage import binary_erosion, distance_transform_edt, generate_binar
 from PIL import Image
 
 from preflight import LABELS, require, read_json, label_ids, image_ids
+from nnunetv2.utilities.load_diagnostics import load_notice
 
 
 def ratio(a, b):
@@ -56,7 +57,10 @@ def read_case(raw, pred_dir, case, kind):
     paths = [raw / "imagesTs" / (case+"_0000"+ending), raw / "labelsTs" / (case+ending), pred_dir / (case+ending)]
     if kind == "synapse":
         import SimpleITK as sitk
-        images = [sitk.ReadImage(str(p)) for p in paths]
+        images = []
+        for role, p in zip(("image", "label", "prediction"), paths):
+            with load_notice("evaluation." + role, p, once_key=str(p.parent)):
+                images.append(sitk.ReadImage(str(p)))
         first = images[0]
         for image in images:
             require(image.GetDimension() == 3 and image.GetSize() == first.GetSize(), f"体数据尺寸不匹配: {case}")
@@ -66,12 +70,15 @@ def read_case(raw, pred_dir, case, kind):
         require(all(np.isfinite(spacing)) and min(spacing)>0, f"非法体素间距: {case}")
         img, gt, pred = [sitk.GetArrayFromImage(i) for i in images]
     else:
-        with Image.open(paths[0]) as f:
-            img = np.asarray(f.convert("RGB")).copy()
-        with Image.open(paths[1]) as f:
-            gt = np.asarray(f).copy()
-        with Image.open(paths[2]) as f:
-            pred = np.asarray(f).copy()
+        with load_notice("evaluation.image", paths[0], once_key=str(paths[0].parent)):
+            with Image.open(paths[0]) as f:
+                img = np.asarray(f.convert("RGB")).copy()
+        with load_notice("evaluation.label", paths[1], once_key=str(paths[1].parent)):
+            with Image.open(paths[1]) as f:
+                gt = np.asarray(f).copy()
+        with load_notice("evaluation.prediction", paths[2], once_key=str(paths[2].parent)):
+            with Image.open(paths[2]) as f:
+                pred = np.asarray(f).copy()
         spacing = (1., 1.)
     require(gt.shape == pred.shape == (img.shape if kind == "synapse" else img.shape[:2]), f"形状不一致: {case}")
     classes = set(LABELS[kind].values())

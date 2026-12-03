@@ -40,7 +40,7 @@ from typing import Any, Dict, Iterable, Optional, Tuple, Union
 import numpy as np
 import torch
 from safetensors import safe_open
-from nnunetv2.utilities.load_diagnostics import load_notice, read_logged
+from nnunetv2.utilities.load_diagnostics import load_notice, load_failed
 
 from nnunetv2.utilities.serialization import TAG, TaggedJSONEncoder, decode_tagged_json, path_str, \
     torch_load_restricted
@@ -389,8 +389,11 @@ def load_checkpoint_file(filename: str, map_location: Union[str, torch.device, N
     this to skip the optimizer state of checkpoint_best/latest. Ignored for .pth files, which are always loaded in
     full.
     """
-    filename = read_logged("checkpoint.resolve", filename, resolve_checkpoint_file, filename,
-                           detail="path resolved only; tensor loading follows")
+    try:
+        filename = resolve_checkpoint_file(filename)
+    except Exception as exc:
+        load_failed("checkpoint.resolve", filename, exc)
+        raise
     with load_notice("checkpoint.deserialize", filename, detail=f"map_location={map_location}; keys={keys}"):
         if filename.endswith(CHECKPOINT_EXTENSION):
             with _open_safetensors(filename) as f:
@@ -404,8 +407,11 @@ def load_network_weights(filename: str, map_location: Union[str, torch.device, N
     holds nothing but a state dict (for example weights trained outside nnU-Net). Names resolve like in
     load_checkpoint_file.
     """
-    filename = read_logged("checkpoint.resolve", filename, resolve_checkpoint_file, filename,
-                           detail="path resolved only; tensor loading follows")
+    try:
+        filename = resolve_checkpoint_file(filename)
+    except Exception as exc:
+        load_failed("checkpoint.resolve", filename, exc)
+        raise
     if not filename.endswith(CHECKPOINT_EXTENSION):
         return load_checkpoint_file(filename, map_location)['network_weights']
     device = _device_str(map_location)

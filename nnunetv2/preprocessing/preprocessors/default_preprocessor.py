@@ -1,3 +1,4 @@
+import os
 #    Copyright 2020 Division of Medical Image Computing, German Cancer Research Center (DKFZ), Heidelberg, Germany
 #
 #    Licensed under the Apache License, Version 2.0 (the "License");
@@ -26,6 +27,7 @@ from batchgenerators.utilities.file_and_folder_operations import *
 from tqdm import tqdm
 
 import nnunetv2
+from nnunetv2.utilities.load_diagnostics import load_notice, read_logged
 from nnunetv2.paths import nnUNet_preprocessed, nnUNet_raw
 from nnunetv2.preprocessing.cropping.cropping import crop_to_nonzero, get_nonzero_bbox
 from nnunetv2.preprocessing.resampling.default_resampling import compute_new_shape
@@ -160,16 +162,19 @@ class DefaultPreprocessor(object):
         transpose at a different place, but reverting the order of operations done during preprocessing seems cleaner)
         """
         if isinstance(dataset_json, str):
-            dataset_json = load_json(dataset_json)
+            dataset_json = read_logged("preprocess.dataset_json", dataset_json, load_json, dataset_json)
 
         rw = plans_manager.image_reader_writer_class()
 
         # load image(s)
-        data, data_properties = rw.read_images(image_files)
+        with load_notice("raw.image", image_files, once_key=tuple(os.path.dirname(f) for f in image_files),
+                         detail="image arrays read by native reader"):
+            data, data_properties = rw.read_images(image_files)
 
         # if possible, load seg
         if seg_file is not None:
-            seg, _ = rw.read_seg(seg_file)
+            seg, _ = read_logged("raw.label", seg_file, rw.read_seg, seg_file,
+                                 once_key=os.path.dirname(seg_file))
         else:
             seg = None
 
@@ -425,12 +430,12 @@ class DefaultPreprocessor(object):
         plans_file = join(nnUNet_preprocessed, dataset_name, plans_identifier + '.json')
         assert isfile(plans_file), "Expected plans file (%s) not found. Run corresponding nnUNet_plan_experiment " \
                                    "first." % plans_file
-        plans = load_json(plans_file)
+        plans = read_logged("preprocess.plans", plans_file, load_json, plans_file)
         plans_manager = PlansManager(plans)
         configuration_manager = plans_manager.get_configuration(configuration_name)
 
         dataset_json_file = join(nnUNet_preprocessed, dataset_name, 'dataset.json')
-        dataset_json = load_json(dataset_json_file)
+        dataset_json = read_logged("preprocess.dataset_json", dataset_json_file, load_json, dataset_json_file)
 
         output_directory = join(nnUNet_preprocessed, dataset_name, configuration_manager.data_identifier)
 

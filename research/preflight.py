@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 from datetime import datetime
 import tempfile
+from nnunetv2.utilities.load_diagnostics import load_notice
 
 LABELS = {
     "synapse": {"background": 0, "aorta": 1, "gallbladder": 2, "left kidney": 3,
@@ -19,8 +20,9 @@ def require(condition, message):
         raise RuntimeError(message)
 
 def read_json(path):
-    with path.open(encoding="utf-8") as stream:
-        return json.load(stream)
+    with load_notice("configuration.json", path):
+        with path.open(encoding="utf-8") as stream:
+            return json.load(stream)
 
 def label_ids(folder, ending):
     require(folder.is_dir(), f"缺少目录: {folder}")
@@ -78,8 +80,9 @@ def main():
         require(read_json(split_path) == expected, "现有 splits_final.json 不是原生五折；请先备份旧划分并重新 prepare，禁止静默覆盖")
     else:
         require(fold == 0, "ColonDB 固定既有划分，只允许 fold 0")
-    split_bytes = split_path.read_bytes()
-    splits = json.loads(split_bytes)
+    with load_notice("configuration.split", split_path):
+        split_bytes = split_path.read_bytes()
+        splits = json.loads(split_bytes)
     require(isinstance(splits, list) and len(splits) == (5 if args.kind == "synapse" else 1), "划分数量不符")
     split = splits[fold]
     tr, va = split["train"], split["val"]

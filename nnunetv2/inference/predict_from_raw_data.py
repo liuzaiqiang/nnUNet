@@ -148,7 +148,7 @@ class nnUNetPredictor(object):
 
         # initialize network with first set of parameters, also see https://github.com/MIC-DKFZ/nnUNet/issues/2520
         self._research_parameter_sources = dict(zip(map(id, parameters), parameter_sources))
-        with load_notice("inference.model_applied", parameter_sources[0],
+        with load_notice("inference.model_applied", parameter_sources[0], once_key=id(parameters[0]),
                          detail="state_dict successfully applied to inference network"):
             network.load_state_dict(parameters[0])
 

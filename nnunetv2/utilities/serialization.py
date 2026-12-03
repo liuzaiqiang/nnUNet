@@ -26,6 +26,7 @@ from typing import Any, Callable, Iterable, List, Optional, Tuple
 import numpy as np
 import torch
 from batchgenerators.utilities.file_and_folder_operations import load_json
+from nnunetv2.utilities.load_diagnostics import load_notice, load_failed
 
 TAG = '$type'
 
@@ -183,10 +184,14 @@ def load_properties(filename_truncated: str) -> dict:
     json_file, pkl_file = filename_truncated + PROPERTIES_SUFFIX, filename_truncated + LEGACY_PROPERTIES_SUFFIX
     json_time, pkl_time = _mtime(json_file), _mtime(pkl_file)
     if json_time is not None and (pkl_time is None or json_time >= pkl_time):
-        return decode_tagged_json(load_json(json_file))
+        with load_notice("case_properties.json", json_file, once_key=os.path.dirname(json_file)):
+            return decode_tagged_json(load_json(json_file))
     if pkl_time is not None:
-        return load_pickle_restricted(pkl_file)
-    raise FileNotFoundError(f'No case properties found: neither {json_file} nor {pkl_file} exists')
+        with load_notice("case_properties.pkl", pkl_file, once_key=os.path.dirname(pkl_file)):
+            return load_pickle_restricted(pkl_file)
+    exc = FileNotFoundError(f'No case properties found: neither {json_file} nor {pkl_file} exists')
+    load_failed("case_properties", filename_truncated, exc)
+    raise exc
 
 
 class UntrustedPickleError(pickle.UnpicklingError):
