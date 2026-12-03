@@ -145,8 +145,12 @@ def main():
         metadata["pretrained_weight"] = str(Path(weight).resolve())
     else:
         metadata["pretrained_weight"] = None
-    from nnunetv2.training.topn_observer import config_from_env
-    metadata["topn_observation"] = config_from_env()
+    if args.kind == "synapse":
+        from nnunetv2.training.topn_observer import config_from_env, is_synapse_dataset
+        topn_config = config_from_env()
+        if topn_config is not None and not is_synapse_dataset(args.dataset, dataset["labels"]):
+            raise ValueError("Synapse TopN requires a Synapse dataset name and eight-organ mapping")
+        metadata["topn_observation"] = topn_config
     (run / "config.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
     print(run)
 

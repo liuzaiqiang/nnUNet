@@ -1,4 +1,4 @@
-# TopN 训练轨迹观察与测试隔离
+# Synapse 专属 TopN 训练轨迹观察与测试隔离
 
 ## 参考实现审计
 
@@ -6,19 +6,19 @@ EMCAD 只读参考提交 49ad12e699e2b0366a2be9d3d490ed4f9c1f3885：trainer.py �
 
 ## nnU-Net 实现
 
-原生 run_training 仍在训练 dataloader 执行 train_step（backward 与 optimizer.step），随后内部 val dataloader 在 torch.no_grad 下进行验证。on_validation_epoch_end 汇总 mean_fg_dice。新增观察器仅在 on_epoch_end 的原生 best/latest 保存规则之后调用。TopN 的 rank_dice 为本轮内部验证 mean_fg_dice（未平滑的 patch 级 pseudo Dice，0..1），不是外部病例 Dice，也不是原生 best 用的 EMA pseudo Dice。默认 threshold=0，不套用 EMCAD 84.10。入榜判断先于任何外部推理。TopN 开关为 0 时不执行额外测试，不改变原生训练或 checkpoint 规则。Synapse 与 ColonDB 的原生 2d 单设备默认 Trainer 支持此机制，其他 Trainer、DDP、fold=all 及关闭 checkpointing 时拒绝启用。
+原生 run_training 仍在训练 dataloader 执行 train_step（backward 与 optimizer.step），随后内部 val dataloader 在 torch.no_grad 下进行验证。on_validation_epoch_end 汇总 mean_fg_dice。新增观察器仅在 on_epoch_end 的原生 best/latest 保存规则之后调用。TopN 的 rank_dice 为本轮内部验证 mean_fg_dice（未平滑的 patch 级 pseudo Dice，0..1），不是外部病例 Dice，也不是原生 best 用的 EMA pseudo Dice。默认 threshold=0，不套用 EMCAD 84.10。入榜判断先于任何外部推理。TopN 开关为 0 时不执行额外测试，不改变原生训练或 checkpoint 规则。仅 Synapse 原生 2d 单设备默认 Trainer 支持此机制。ColonDB、ACDC 及其他任何数据集无条件禁用 TopN，即使显式传入 TOPN_ENABLED=1 也不执行；其他 Trainer、DDP、fold=all 及关闭 checkpointing 时拒绝启用。
 
 候选权重：从训练网络 state_dict 获得参数和持久缓冲区的 detach().cpu().clone()，不修改 training 模式，不 forward/backward/optimizer.step，不加载权重回训练网络。写出带 network_weights、trainer_name、configuration、mirroring axes、current_epoch 的真实 PyTorch .pth；observation_only=True，不含 optimizer/logging 等训练状态，不能用于 resume。原生 checkpoint_best/latest/final 仍是 .safetensors。
 
 独立 Python 子进程用只读快照的副本和原生 plans.json/dataset.json 构造预测网络，调用原生 predict_entry_point_modelfolder、严格加载 state_dict、eval、torch.inference_mode 进行全部外部病例预测；随后由独立评价脚本读取 labelsTs。Synapse 必须有完整 12 例，检查 imagesTs、labelsTs、prediction 和 summary 的病例 ID 一致。原生内部验证仍仅来自 18 例五折，不让 imagesTs 进入训练或验证。外部结果只用于命名、报告，不能覆盖 rank_dice/epoch/admitted 字段，亦不参与原生 best、LR、early stop 或损失。快照 SHA256 前后核对。预测错误时记录 observation_failed 和 NA 文件名，仍按内部 score 入榜；不会因外部指标失败而改变训练策略。磁盘/权重文件损坏等基础设施错误会明确报错。
 
-外部评价使用现有 research_v1_nonbackground_undefined_excluded 口径，Dice 文件名以百分数显示，Synapse HD95 单位 mm（真实 spacing），ColonDB pixel。空表面距离为未定义而非 0，报告有效/缺失数；不能把此口径直接与 EMCAD 历史空类处理混用。若完全没有有效 HD95，使用 NA 而不造数。默认保留每个入榜事件的 summary.json/per_case_class.csv 与两阶段日志；临时原始预测不长期保留，避免每次候选都占据大量磁盘。
+外部评价使用现有 research_v1_nonbackground_undefined_excluded 口径，Dice 文件名以百分数显示，Synapse HD95 单位 mm（真实 spacing）。空表面距离为未定义而非 0，报告有效/缺失数；不能把此口径直接与 EMCAD 历史空类处理混用。若完全没有有效 HD95，使用 NA 而不造数。默认保留每个入榜事件的 summary.json/per_case_class.csv 与两阶段日志；临时原始预测不长期保留，避免每次候选都占据大量磁盘。
 
 ## Shell 参数
 
 | 参数 | 默认 | 含义 |
 |---|---|---|
-| TOPN_ENABLED | 1（六个研究入口配置；原生 CLI 不设置时为0） | 0 禁用，1 启用；仅 train/resume 有效 |
+| TOPN_ENABLED | 1（仅 Synapse 训练入口；原生 CLI 不设置时为0） | 0 禁用，1 启用；仅 Synapse train/resume 有效 |
 | TOPN_SIZE | 6 | 动态榜单保留权重的最大数量（不含原生 checkpoints） |
 | TOPN_DICE_THRESHOLD | 0 | 内部验证 pseudo Dice 最低百分比，0..100 |
 | TOPN_DEVICE | cuda | 独立推理进程的设备；可用 cpu |
@@ -51,3 +51,7 @@ ALLOW_FORMAL_TRAIN=1 bash sh/start_train_synapse.sh
 ## Conda 自动激活
 
 六个实验入口统一在 nnunet_common.sh 配置 CONDA_BASE、CONDA_ENV_PREFIX；默认优先 /home/mlf/anaconda3，未显式指定且该路径不存在时尝试当前 CONDA_EXE/conda 自动发现，环境默认 base/envs/nnunet。可改默认值或在任意启动命令前覆盖；CONDA_ENV_PREFIX 支持绝对路径或环境名。后台 worker 执行 source conda.sh 和 conda activate，失败则记录日志并退出，不偷偷改用别的 Python。两个变量同时显式设为空字符串时关闭自动激活，使用当前环境。PYTHON_BIN 默认激活后的 python。安装脚本也支持 CONDA_BASE 和 CONDA_ENV_PREFIX（绝对前缀或环境名），未指定后者时使用 ENV_NAME=nnunet；不会自动删除已有环境，不安装到 base。实际服务器路径需自行确认。
+
+## 数据集范围限制
+
+公共 Shell 在非 Synapse 或非训练/恢复时强制关闭 TopN；Python Trainer 在读取 TopN 环境变量前同时核对 DatasetXXX_Synapse 名称及八器官标签映射；观察器构造时再次核对。ColonDB 不写入 TopN 配置，不产生榜单或候选权重，测试入口拒绝 TopN 候选路径。其他数据集保持原生流程，不扩展 ACDC 等数据集。

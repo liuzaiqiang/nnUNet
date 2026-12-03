@@ -131,26 +131,31 @@ COLONDB_SOURCE="${COLONDB_SOURCE:-$DATA_ROOT/polyp/target/ColonDB}"
 [[ "$NATIVE_DATASET" =~ ^Dataset[0-9]{3}_[A-Za-z0-9_-]+$ ]] || { echo 'invalid NATIVE_DATASET' >&2; exit 2; }
 [[ "$WORKERS" =~ ^[1-9][0-9]*$ ]] || exit 2
 [[ "$CONFIG" == 2d ]] || { echo '本轮入口仅允许 2d；其他配置需要独立审计' >&2; exit 2; }
-# TopN 只作用于训练/恢复；0 完全关闭额外外部测试，1 启用动态前 N。原生 checkpoint_best/latest/final 不受影响。
-# 排名使用内部验证本轮 mean_fg_dice（pseudo Dice），与外部完整病例 Dice 不同；外部指标只用于观察和命名。
-export TOPN_ENABLED="${TOPN_ENABLED:-1}"
-# 默认保留 6 个候选；榜单满后仅严格超过末位内部 Dice 才能入榜，持平不淘汰早期权重。N 不包括原生 checkpoint。
-export TOPN_SIZE="${TOPN_SIZE:-6}"
-# 阈值使用百分数 0..100。内部 patch pseudo Dice 和 EMCAD 体级 Dice 口径不同，默认 0，不照搬 84.10。
-export TOPN_DICE_THRESHOLD="${TOPN_DICE_THRESHOLD:-0}"
-# 完整外部推理在独立进程执行，cuda 默认；若同卡显存不足，可指定独立物理卡 TOPN_GPU=1 或 TOPN_DEVICE=cpu。
-export TOPN_DEVICE="${TOPN_DEVICE:-cuda}"
-export TOPN_GPU="${TOPN_GPU:-}"
-# 独立进程预处理、导出并行度默认 1，减轻训练数据增强进程同时占用 CPU/RAM 的压力。
-export TOPN_WORKERS="${TOPN_WORKERS:-1}"
-# 默认与独立测试相同的镜像 TTA；固定实验配置，禁止依据外部测试结果更改。
-export TOPN_DISABLE_TTA="${TOPN_DISABLE_TTA:-$DISABLE_TTA}"
-[[ "$TOPN_ENABLED" =~ ^[01]$ ]] || { echo 'TOPN_ENABLED must be 0 or 1' >&2; exit 2; }
-if [[ "$TOPN_ENABLED" == 1 ]]; then
-  [[ "$TOPN_SIZE" =~ ^[1-9][0-9]*$ && "$TOPN_WORKERS" =~ ^[1-9][0-9]*$ ]] || { echo 'invalid TopN size/workers' >&2; exit 2; }
-  [[ "$TOPN_DICE_THRESHOLD" =~ ^[0-9]+([.][0-9]+)?$ && "$TOPN_DISABLE_TTA" =~ ^[01]$ ]] || { echo 'invalid TopN threshold/TTA' >&2; exit 2; }
-  [[ "$TOPN_DEVICE" == cuda || "$TOPN_DEVICE" == cpu ]] || { echo 'invalid TOPN_DEVICE' >&2; exit 2; }
-  [[ -z "$TOPN_GPU" || ( "$TOPN_DEVICE" == cuda && "$TOPN_GPU" =~ ^[0-9]+$ ) ]] || { echo 'invalid TOPN_GPU' >&2; exit 2; }
+# TopN 仅 Synapse 训练/恢复可用；其他数据集无条件关闭，忽略所有 TopN 环境变量。
+if [[ "$DATASET_KIND" == synapse && "$ACTION" == train && "$MODE" != validate ]]; then
+  # TopN 只作用于 Synapse 训练/恢复；0 完全关闭额外外部测试，1 启用动态前 N。原生 checkpoint_best/latest/final 不受影响。
+  # 排名使用内部验证本轮 mean_fg_dice（pseudo Dice），与外部完整病例 Dice 不同；外部指标只用于观察和命名。
+  export TOPN_ENABLED="${TOPN_ENABLED:-1}"
+  # 默认保留 6 个候选；榜单满后仅严格超过末位内部 Dice 才能入榜，持平不淘汰早期权重。N 不包括原生 checkpoint。
+  export TOPN_SIZE="${TOPN_SIZE:-6}"
+  # 阈值使用百分数 0..100。内部 patch pseudo Dice 和 EMCAD 体级 Dice 口径不同，默认 0，不照搬 84.10。
+  export TOPN_DICE_THRESHOLD="${TOPN_DICE_THRESHOLD:-0}"
+  # 完整外部推理在独立进程执行，cuda 默认；若同卡显存不足，可指定独立物理卡 TOPN_GPU=1 或 TOPN_DEVICE=cpu。
+  export TOPN_DEVICE="${TOPN_DEVICE:-cuda}"
+  export TOPN_GPU="${TOPN_GPU:-}"
+  # 独立进程预处理、导出并行度默认 1，减轻训练数据增强进程同时占用 CPU/RAM 的压力。
+  export TOPN_WORKERS="${TOPN_WORKERS:-1}"
+  # 默认与独立测试相同的镜像 TTA；固定实验配置，禁止依据外部测试结果更改。
+  export TOPN_DISABLE_TTA="${TOPN_DISABLE_TTA:-$DISABLE_TTA}"
+  [[ "$TOPN_ENABLED" =~ ^[01]$ ]] || { echo 'TOPN_ENABLED must be 0 or 1' >&2; exit 2; }
+  if [[ "$TOPN_ENABLED" == 1 ]]; then
+    [[ "$TOPN_SIZE" =~ ^[1-9][0-9]*$ && "$TOPN_WORKERS" =~ ^[1-9][0-9]*$ ]] || { echo 'invalid TopN size/workers' >&2; exit 2; }
+    [[ "$TOPN_DICE_THRESHOLD" =~ ^[0-9]+([.][0-9]+)?$ && "$TOPN_DISABLE_TTA" =~ ^[01]$ ]] || { echo 'invalid TopN threshold/TTA' >&2; exit 2; }
+    [[ "$TOPN_DEVICE" == cuda || "$TOPN_DEVICE" == cpu ]] || { echo 'invalid TOPN_DEVICE' >&2; exit 2; }
+    [[ -z "$TOPN_GPU" || ( "$TOPN_DEVICE" == cuda && "$TOPN_GPU" =~ ^[0-9]+$ ) ]] || { echo 'invalid TOPN_GPU' >&2; exit 2; }
+  fi
+else
+  export TOPN_ENABLED=0
 fi
 # 长任务默认后台执行。父进程只完成轻量检查、创建独立日志及启动 worker；实际数据转换、模型训练和预测全部在 nohup 子进程内。
 # 每次运行均保留唯一日志、PID 和最终退出码。PID 是监督整个流程的 Bash 进程，而不是某个 Python 子进程或 GPU 编号。
@@ -193,9 +198,10 @@ if [[ -n "$CONDA_BASE" || -n "$CONDA_ENV_PREFIX" ]]; then
 else
   echo 'Conda 自动激活已显式关闭，使用当前 Python 环境'
 fi
-# 非训练入口不运行 TopN。关闭开关不修改原生训练算法。
-if [[ "$ACTION" != train || "$MODE" == validate ]]; then export TOPN_ENABLED=0; fi
-"$PYTHON_BIN" -c 'from nnunetv2.training.topn_observer import config_from_env; print("TOPN_CONFIG", config_from_env())'
+# 仅 Synapse 训练/恢复解析 TopN 参数；其他数据集不导入观察器配置。
+if [[ "$DATASET_KIND" == synapse && "$ACTION" == train && "$MODE" != validate ]]; then
+  "$PYTHON_BIN" -c 'from nnunetv2.training.topn_observer import config_from_env; print("TOPN_CONFIG", config_from_env())'
+fi
 # 通过带 __main__ 保护的入口执行原生 CLI，避免多进程 spawn 重复执行父进程入口。
 run_cli() { "$PYTHON_BIN" -u research/native_cli.py "$@"; }
 # 验证实际导入的是本工作树，避免使用 pip 安装的另一个版本。
@@ -267,7 +273,7 @@ case "$ACTION" in
     preflight verify
     model="$RUN_DIR/$NATIVE_DATASET/${TRAINER}__${PLANS}__${CONFIG}"
     # 默认使用原生独立验证选出的权重。若明确指定 topn/epoch_*.pth，只作轨迹复查，不得按测试指标选择正式结果。
-    if [[ "$CHECKPOINT_NAME" =~ ^topn/epoch_[0-9]+_dice_([0-9]+\.[0-9]{4}|NA)_hd95_([0-9]+\.[0-9]{4}|NA)\.pth$ ]]; then
+    if [[ "$DATASET_KIND" == synapse && "$CHECKPOINT_NAME" =~ ^topn/epoch_[0-9]+_dice_([0-9]+\.[0-9]{4}|NA)_hd95_([0-9]+\.[0-9]{4}|NA)\.pth$ ]]; then
       echo '[OBSERVATION ONLY] 显式复查 TopN 候选，不是独立测试模型选择'
     else
       [[ "$CHECKPOINT_NAME" == checkpoint_best.safetensors || "$CHECKPOINT_NAME" == checkpoint_final.safetensors || "$CHECKPOINT_NAME" == checkpoint_best.pth || "$CHECKPOINT_NAME" == checkpoint_final.pth ]] || exit 2

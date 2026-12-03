@@ -19,3 +19,5 @@
 12. paths.py 增加预训练相对路径解析，原生 load_pretrained_weights 接入，新增默认与显式路径测试；绝对路径不变，恢复/测试路径不变。旧 CLI 相对路径改为共享根语义，若需指定当前目录请使用绝对路径。
 
 13. 只读审计 EMCAD 的 trainer.py、utils/synapse_candidate_selection.py、test_topn_port.py 和 Synapse launcher，新增 nnunetv2/training/topn_observer.py、原生 epoch-end opt-in 观察钩子及单元测试。内部验证 pseudo Dice 排名，独立子进程评估外部全病例，保存真实 .pth（仅推理）及动态前 N、CSV/JSONL/manifest、报告和回滚归档；原生 safetensors 保存规则不变。七个 TopN 相关开关集中到公共 shell，训练 config 保存观察配置；六个实验入口自动加载指定 Conda，安装入口支持自定义环境路径/名称；同 RUN_DIR 写任务加锁。
+
+14. 按补充要求将 TopN 限定为 Synapse 专属：Shell 其他数据集强制关闭；Trainer 在读取 TopN 配置前核对数据集名称及标签；观察器二次校验；非 Synapse config 不写 TopN 字段，测试不接受 TopN 候选路径。移除 ColonDB TopN 支持，不扩展 ACDC 或其他数据集。保留其他数据集原生 checkpoint、Conda、后台及既有数据适配。

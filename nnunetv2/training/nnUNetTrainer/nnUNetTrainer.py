@@ -1072,9 +1072,13 @@ class nnUNetTrainer(object):
 
     def on_train_start(self):
         # Optional research observation is isolated from the native training/validation algorithm.
-        from nnunetv2.training.topn_observer import TopNObserver, config_from_env
-        topn_config = config_from_env()
-        self._research_topn = TopNObserver(self, topn_config) if topn_config else None
+        self._research_topn = None
+        # Gate before reading any TopN variables: unrelated datasets keep the native workflow.
+        from nnunetv2.training.topn_observer import TopNObserver, config_from_env, is_synapse_dataset
+        if is_synapse_dataset(self.plans_manager.dataset_name, self.dataset_json["labels"]):
+            topn_config = config_from_env()
+            if topn_config is not None:
+                self._research_topn = TopNObserver(self, topn_config)
         if not self.was_initialized:
             self.initialize()
 

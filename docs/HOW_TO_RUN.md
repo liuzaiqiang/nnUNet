@@ -32,7 +32,7 @@ RUN_DIR=/实际训练目录 NATIVE_DATASET=Dataset801_Synapse bash sh/start_test
 RUN_DIR=/实际训练目录 NATIVE_DATASET=Dataset802_ColonDB bash sh/start_test_colondb.sh
 ```
 
-RUN_DIR 来自训练入口输出；默认 checkpoint_best.safetensors，若原始权重确实为 .pth 则显式设置 CHECKPOINT_NAME。测试默认输出原生预测、日志与独立评价 CSV/JSON；设置 SAVE_PNG=1 才生成叠加图。模型输出位于 model_pth/数据集/trainer_nnUNetTrainer/config_2d/patch_真实尺寸/batch_真实批量/epochs_1000/optimizer_SGD/lr_0.01/pretrain_none或哈希前缀/fold_折号/时间随机后缀/原生数据集/Trainer__Plans__2d/fold_折号。训练日志位于项目 logs/。验证和恢复使用原训练目录。已实现默认 nohup 后台运行、独立 PID 文件及退出码记录；TopN 和 seed 队列尚未实现。
+RUN_DIR 来自训练入口输出；默认 checkpoint_best.safetensors，若原始权重确实为 .pth 则显式设置 CHECKPOINT_NAME。测试默认输出原生预测、日志与独立评价 CSV/JSON；设置 SAVE_PNG=1 才生成叠加图。模型输出位于 model_pth/数据集/trainer_nnUNetTrainer/config_2d/patch_真实尺寸/batch_真实批量/epochs_1000/optimizer_SGD/lr_0.01/pretrain_none或哈希前缀/fold_折号/时间随机后缀/原生数据集/Trainer__Plans__2d/fold_折号。训练日志位于项目 logs/。验证和恢复使用原训练目录。已实现默认 nohup 后台运行、独立 PID 文件及退出码记录；Synapse 专属 TopN 已实现；seed 队列尚未实现。
 
 ### 独立评价及图片
 测试入口默认 EVALUATE=1，输出 evaluation/per_case_class.csv 和 summary.json，SAVE_PNG=0（避免逐切片大量绘图）。需要图片时在独立环境安装参考 EMCAD 同版本依赖：python -m pip install segmentation-mask-overlay==0.3.4。测试可设置 SAVE_PNG=1，也可不重新推理，在已经生成的固定预测目录上执行：
@@ -60,7 +60,7 @@ sh/ 下六个 start_*.sh 通过 nnunet_common.sh 统一后台化；不需要手�
 
 ## TopN 观察与服务器环境
 
-新增默认后台 TopN（TOPN_ENABLED=1、TOPN_SIZE=6、TOPN_DICE_THRESHOLD=0），按内部验证 pseudo Dice 入榜，外部测试完整推理只用于观察。正式独立测试实验建议 TOPN_ENABLED=0。权重、榜单、日志与边界说明见 [TOPN_OBSERVATION.md](TOPN_OBSERVATION.md)。
+仅 Synapse 训练/恢复默认启用后台 TopN（TOPN_ENABLED=1、TOPN_SIZE=6、TOPN_DICE_THRESHOLD=0），ColonDB、ACDC 等其他数据集无条件关闭，按内部验证 pseudo Dice 入榜，外部测试完整推理只用于观察。正式独立测试实验建议 TOPN_ENABLED=0。权重、榜单、日志与边界说明见 [TOPN_OBSERVATION.md](TOPN_OBSERVATION.md)。
 
 六个实验脚本自动激活 Conda，默认 base /home/mlf/anaconda3（未指定且不存在时自动发现），默认环境 base/envs/nnunet。自定义服务器：
 

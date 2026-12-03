@@ -54,3 +54,7 @@
 - 300轮模拟：N=6，26次模拟完整观察，最终榜单与全部入榜历史按内部 Dice/epoch 排序前6完全一致，权重数6，PASS。
 - CPU Conv2d+BatchNorm2d+SGD 小网络：真实 torch.save .pth 后使用 weights_only=True 读取，参数及缓冲区、训练模式、梯度、动量及 PyTorch RNG 状态未改变，PASS。未执行真实 nnU-Net 预测。
 - 新增 nnunetv2/tests/test_topn_observer.py 便于目标环境复测；真实完整12病例的推理、实际 .pth 原生 predictor 载入、GPU 峰值显存、全分支 Shell 端到端和 Conda 激活均未在用户服务器执行。正式 GPU 验收依然 BLOCKED/NOT RUN。
+
+## Synapse 专属 TopN 范围回归检查
+
+本轮重新检查 Shell、Trainer、观察器、预检配置和运行文档。将修改后的名称及标签判定函数重建在隔离容器，实际执行 9 个正负例通过（包括 Synapse、ColonDB、ACDC、BTCV、ISIC、BUSI、伪造名称和错误标签）。对 Shell 范围分支执行 8 个组合测试通过：仅 Synapse train/resume 可启用，Synapse validate/test/prepare 和其他数据集均强制禁用，即使环境中预设 TOPN_ENABLED=1。以上为提取逻辑测试及远程源码静态核对；整项目和真实 GPU 端到端未运行。未修改其他数据集的训练流程，也未删除服务器既有训练产物。

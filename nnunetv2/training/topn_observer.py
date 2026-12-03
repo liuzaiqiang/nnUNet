@@ -1,4 +1,4 @@
-"""Optional online TopN observation; external test metrics never rank or train models."""
+"""Synapse-only online TopN observation; external test metrics never rank or train models."""
 import csv
 import hashlib
 import json
@@ -15,6 +15,17 @@ from datetime import datetime
 from decimal import Decimal
 
 from nnunetv2.paths import PROJECT_DIR, nnUNet_raw
+
+
+SYNAPSE_LABELS = {"background": 0, "aorta": 1, "gallbladder": 2, "left kidney": 3,
+                  "right kidney": 4, "liver": 5, "pancreas": 6, "spleen": 7, "stomach": 8}
+
+
+def is_synapse_dataset(dataset_name, labels):
+    """Require both the Synapse dataset name and the audited eight-organ label mapping."""
+    return (isinstance(dataset_name, str)
+            and re.fullmatch(r"Dataset[0-9]{3}_Synapse(?:[_-][A-Za-z0-9_-]+)?", dataset_name, re.IGNORECASE) is not None
+            and labels == SYNAPSE_LABELS)
 
 
 def config_from_env():
@@ -56,7 +67,7 @@ def rank_entries(entries, candidate, size):
 
 
 def checkpoint_name(epoch, dice, hd95):
-    """Dice in percent, HD95 in mm for Synapse / pixels for ColonDB; undefined is NA."""
+    """Dice in percent, HD95 in mm for Synapse; undefined is NA."""
     d = f"{100*dice:.4f}" if dice is not None and math.isfinite(dice) else "NA"
     h = f"{hd95:.4f}" if hd95 is not None and math.isfinite(hd95) else "NA"
     return f"epoch_{epoch:03d}_dice_{d}_hd95_{h}.pth"
@@ -187,12 +198,9 @@ class TopNObserver:
             raise RuntimeError("TopN requires checkpointing and an independent internal validation fold")
         self.config = config
         self.raw = Path(os.fspath(nnUNet_raw)) / trainer.plans_manager.dataset_name
-        labels = trainer.dataset_json["labels"]
-        synapse = {"background": 0, "aorta": 1, "gallbladder": 2, "left kidney": 3,
-                   "right kidney": 4, "liver": 5, "pancreas": 6, "spleen": 7, "stomach": 8}
-        self.kind = "synapse" if labels == synapse else "colondb" if labels == {"background": 0, "polyp": 1} else None
-        if self.kind is None:
-            raise RuntimeError("TopN is limited to Synapse and ColonDB")
+        if not is_synapse_dataset(trainer.plans_manager.dataset_name, trainer.dataset_json["labels"]):
+            raise RuntimeError("TopN is restricted to Synapse; other datasets must use native checkpoints")
+        self.kind = "synapse"
         # Re-check actual case IDs using the same project preflight (including native Synapse fivefold).
         env = os.environ.copy()
         env["FOLD"] = str(trainer.fold)
@@ -202,7 +210,7 @@ class TopNObserver:
         ending = trainer.dataset_json["file_ending"]
         self.cases = sorted(p.name[:-len(ending)] for p in (self.raw / "labelsTs").glob("*" + ending))
         inputs = sorted(p.name[:-len(ending)-5] for p in (self.raw / "imagesTs").glob("*_0000" + ending))
-        if not self.cases or self.cases != inputs or (self.kind == "synapse" and len(self.cases) != 12):
+        if self.cases != inputs or len(self.cases) != 12:
             raise RuntimeError("TopN external images/labels do not match the required case list")
         self.board = TopNBoard(trainer.output_folder, config, trainer.current_epoch)
 

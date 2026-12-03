@@ -10,10 +10,19 @@ from unittest.mock import patch
 
 from nnunetv2.training.topn_observer import (
     TopNBoard, TopNObserver, checkpoint_name, config_from_env, should_enter,
+    is_synapse_dataset, SYNAPSE_LABELS,
 )
 
 
 class TestTopNObserver(unittest.TestCase):
+    def test_synapse_only_gate(self):
+        self.assertTrue(is_synapse_dataset("Dataset801_Synapse", SYNAPSE_LABELS))
+        self.assertTrue(is_synapse_dataset("Dataset123_Synapse_CT", SYNAPSE_LABELS))
+        for name in ("Dataset802_ColonDB", "Dataset027_ACDC", "Dataset999_BTCV", "Dataset801_SynapseOther"):
+            self.assertFalse(is_synapse_dataset(name, SYNAPSE_LABELS))
+        self.assertFalse(is_synapse_dataset("Dataset801_Synapse", {"background": 0, "polyp": 1}))
+
+
     def test_config_and_boundary(self):
         with patch.dict("os.environ", {"TOPN_ENABLED": "0"}, clear=True):
             self.assertIsNone(config_from_env())
