@@ -52,11 +52,25 @@ for seed in "$@"; do
   [[ ! -v "SEEN[$seed]" ]] || { echo "重复 seed: $seed" >&2; exit 2; }
   SEEN[$seed]=1
 done
+# 队列互斥按本机、当前项目及训练 GPU 的首个可见设备标识；不同 GPU 可分别排队。
+# 这是本项目队列的防重复提交保护，不是全机 GPU 调度器，不覆盖独立手动训练。
+export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
+QUEUE_GPU="${CUDA_VISIBLE_DEVICES%%,*}"
+[[ "$QUEUE_GPU" =~ ^([0-9]+|GPU-[A-Za-z0-9-]+|MIG-[A-Za-z0-9/-]+)$ ]] || { echo 'invalid queue GPU identifier' >&2; exit 2; }
+# 将 GPU/MIG 标识中的斜杠编码为下划线，避免形成意外路径层级。
+QUEUE_GPU_KEY="${QUEUE_GPU//\//_}"
+QUEUE_HOST="$(hostname)"
+[[ "$QUEUE_HOST" =~ ^[A-Za-z0-9._-]+$ ]] || exit 2
 command -v setsid >/dev/null
+command -v flock >/dev/null
+command -v ps >/dev/null
+command -v awk >/dev/null
 if [[ "$WORKER" == 0 ]]; then
   # 外层队列本身后台运行；每个单次入口在队列内部使用同一 worker 的同步执行模式，避免对已脱离父进程的 PID 使用 wait。
   mkdir -p "$PROJECT_DIR/logs"
   QUEUE_DIR="$(mktemp -d "$PROJECT_DIR/logs/seed_queue_${DATASET_KEY}_fold${FOLD}_$(date +%Y%m%d_%H%M%S)_XXXXXXXX")"
+  # 父进程先忽略 HUP，子进程继承忽略状态，消除 fork 到 nohup 生效前的短暂挂断窗口。
+  trap '' HUP
   nohup bash "$SCRIPT_DIR/run_seed_queue.sh" --queue-worker "$QUEUE_DIR" "$DATASET_KEY" "$@" </dev/null >"$QUEUE_DIR/queue.log" 2>&1 &
   QUEUE_PID=$!
   printf '%s\n' "$QUEUE_PID" > "$QUEUE_DIR/queue.pid"
@@ -84,6 +98,14 @@ stop_queue() {
 trap 'finish_queue "$?"' EXIT
 trap 'stop_queue 130' INT
 trap 'stop_queue 143' TERM
+# 整条队列持锁，包含训练与可选测试；锁文件不能在运行时删除，FD 关闭后内核自动释放。
+mkdir -p "$PROJECT_DIR/logs/.queue_locks"
+exec 9>>"$PROJECT_DIR/logs/.queue_locks/${QUEUE_HOST}_gpu_${QUEUE_GPU_KEY}.lock"
+if ! flock -n 9; then
+  echo "[ERROR] 本项目本机 GPU=$QUEUE_GPU 已有运行中的种子队列；拒绝重复启动"
+  exit 7
+fi
+printf '[QUEUE LOCK] host=%s gpu=%s\n' "$QUEUE_HOST" "$QUEUE_GPU"
 printf '[QUEUE START] dataset=%s fold=%s seeds=%s test=%s purpose=%s\n' "$DATASET_KEY" "$FOLD" "$*" "$QUEUE_TEST" "${RUN_PURPOSE:-}"
 printf 'seed\ttrain_status\ttest_status\trun_dir\ttrain_log\ttest_log\ttest_output\n' > "$QUEUE_DIR/results.tsv"
 # 记录不可变的种子顺序；单次 config.json 仍是训练超参数和划分的权威记录。
@@ -93,14 +115,31 @@ read_receipt() {
 }
 run_stage() {
   local stage="$1" receipt="$2"; shift 2
-  local rc=0 marker
-  mkdir "$receipt"
+  local rc=0 marker stage_pid remaining attempt
+  mkdir "$receipt" || return 3
   # exec worker preserves child identity; setsid isolates each training/testing process group.
   setsid env NNUNET_QUEUE_SYNC=1 QUEUE_RECEIPT_DIR="$receipt" MODE=train "$@" \
     bash "$SCRIPT_DIR/start_${stage}_${DATASET_KEY}.sh" &
   ACTIVE_PID=$!
   printf '[STAGE] seed=%s stage=%s pid=%s receipt=%s\n' "$SEED" "$stage" "$ACTIVE_PID" "$receipt"
-  if wait "$ACTIVE_PID"; then rc=0; else rc=$?; fi
+  stage_pid="$ACTIVE_PID"
+  if wait "$stage_pid"; then rc=0; else rc=$?; fi
+  # wait 只能保证直接子进程退出；异常时其增强/推理子进程可能仍在同一进程组。
+  # 给正常退出的辅助进程最多约2秒收尾；僵尸进程不占GPU，不视为活跃任务。
+  remaining=""
+  for ((attempt=0; attempt<21; attempt++)); do
+    if ! remaining="$(ps -eo pgid=,stat= | awk -v pg="$stage_pid" '$1==pg && $2 !~ /^Z/ {print $0}')"; then
+      echo '[ERROR] 无法确认阶段进程组状态；停止整个队列' >&2
+      exit 6
+    fi
+    [[ -n "$remaining" ]] || break
+    if (( attempt < 20 )); then sleep 0.1; fi
+  done
+  if [[ -n "$remaining" ]]; then
+    printf '[ERROR] 阶段退出后仍有活跃子进程，禁止启动下一 seed（即使 CONTINUE_ON_ERROR=1）:\n%s\n' "$remaining" >&2
+    kill -TERM -- "-$stage_pid" 2>/dev/null || true
+    exit 6
+  fi
   ACTIVE_PID=""
   marker="$(read_receipt "$receipt/job.exit.path")"
   if [[ "$rc" == 0 ]]; then

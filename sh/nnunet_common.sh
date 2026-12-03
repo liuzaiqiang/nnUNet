@@ -45,20 +45,8 @@ export nnUNet_preprocessed="${nnUNet_preprocessed:-$DATA_ROOT/nnUNet_preprocesse
 export OUTPUT_ROOT="${OUTPUT_ROOT:-$PROJECT_DIR/model_pth}"
 # 两个服务器环境配置开关：可在此修改默认值，亦可在启动命令前临时指定；安装环境名称默认 nnunet，不借用 TransUNet/EMCAD。
 # 若没有显式配置 CONDA_BASE，优先尝试下方默认路径；不存在时从当前 CONDA_EXE 或 conda 自动定位实际 base。
-if [[ ! -v CONDA_BASE ]]; then
-  CONDA_BASE="/home/mlf/anaconda3"
-  if [[ ! -f "$CONDA_BASE/etc/profile.d/conda.sh" ]]; then
-    if [[ -n "${CONDA_EXE:-}" && -x "$CONDA_EXE" ]]; then
-      CONDA_BASE="$("$CONDA_EXE" info --base)"
-    elif command -v conda >/dev/null 2>&1; then
-      CONDA_BASE="$(conda info --base)"
-    fi
-  fi
-fi
-CONDA_BASE="${CONDA_BASE-/home/mlf/anaconda3}"
-# CONDA_ENV_PREFIX 支持绝对环境路径或 Conda 环境名。两变量显式置空表示不自动激活（用于已经配置好的非 Conda 环境）。
-CONDA_ENV_PREFIX="${CONDA_ENV_PREFIX-${CONDA_BASE:+$CONDA_BASE/envs/nnunet}}"
-export CONDA_BASE CONDA_ENV_PREFIX
+# Conda 自动发现移到实际后台 worker；启动器不运行可能耗时的 conda info。
+
 # PYTHON_BIN 默认取激活环境后的 python，若显式覆盖，请确保它属于期望的环境。
 # 参数详解：指定真正执行 nnU-Net 的 Python 解释器，默认采用已经激活的 Conda 环境中的 python。启动前使用 conda activate nnunet；必要时可提供解释器绝对路径。后台进程继承启动时的环境，不会因为退出 SSH 自动切换 Python，导入检查将拒绝其他 nnU-Net 工作树。
 PYTHON_BIN="${PYTHON_BIN:-python}"
@@ -204,6 +192,8 @@ if [[ "$BACKGROUND_WORKER" == 0 ]]; then
     # exec replaces the launcher with its actual worker. The queue can wait for the true child, no log scraping/PID polling.
     exec bash "$PROJECT_DIR/sh/nnunet_common.sh" --nnunet-background-worker "$JOB_LOG_FILE" "$DATASET_KIND" "$ACTION" </dev/null >>"$JOB_LOG_FILE" 2>&1
   fi
+  # 父进程先忽略 HUP，子进程继承忽略状态，消除 fork 到 nohup 生效前的短暂挂断窗口。
+  trap '' HUP
   nohup bash "$PROJECT_DIR/sh/nnunet_common.sh" --nnunet-background-worker "$JOB_LOG_FILE" "$DATASET_KIND" "$ACTION" </dev/null >>"$JOB_LOG_FILE" 2>&1 &
   JOB_PID=$!
   printf '%s\n' "$JOB_PID" > "$JOB_PID_FILE"
@@ -212,6 +202,20 @@ if [[ "$BACKGROUND_WORKER" == 0 ]]; then
   exit 0
 fi
 # 在后台监督进程中自动激活指定环境；错误进入日志并记录非零退出码，不回落到错误的 Python。
+if [[ ! -v CONDA_BASE ]]; then
+  CONDA_BASE="/home/mlf/anaconda3"
+  if [[ ! -f "$CONDA_BASE/etc/profile.d/conda.sh" ]]; then
+    if [[ -n "${CONDA_EXE:-}" && -x "$CONDA_EXE" ]]; then
+      CONDA_BASE="$("$CONDA_EXE" info --base)"
+    elif command -v conda >/dev/null 2>&1; then
+      CONDA_BASE="$(conda info --base)"
+    fi
+  fi
+fi
+CONDA_BASE="${CONDA_BASE-/home/mlf/anaconda3}"
+# CONDA_ENV_PREFIX 支持绝对环境路径或 Conda 环境名。两变量显式置空表示不自动激活（用于已经配置好的非 Conda 环境）。
+CONDA_ENV_PREFIX="${CONDA_ENV_PREFIX-${CONDA_BASE:+$CONDA_BASE/envs/nnunet}}"
+export CONDA_BASE CONDA_ENV_PREFIX
 if [[ -n "$CONDA_BASE" || -n "$CONDA_ENV_PREFIX" ]]; then
   [[ -n "$CONDA_BASE" && -n "$CONDA_ENV_PREFIX" && -f "$CONDA_BASE/etc/profile.d/conda.sh" ]] || { echo "无效 Conda 配置: $CONDA_BASE / $CONDA_ENV_PREFIX" >&2; exit 2; }
   set +u

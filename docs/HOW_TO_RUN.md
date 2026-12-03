@@ -74,3 +74,6 @@ CONDA_BASE=/home/lzq/lzqEnvs/miniconda3 CONDA_ENV_PREFIX=nnunet bash sh/install_
 ## 同一模型多种子连续运行
 
 先准备并验收数据集；执行 `ALLOW_FORMAL_TRAIN=1 bash sh/run_seed_queue.sh synapse 2222 3407 5678`。支持现有 synapse 和 colondb，不新增其他数据集。默认只训练，QUEUE_TEST=1 则每个 seed 训练完成后自动测试；CONTINUE_ON_ERROR=1 则失败后继续，但队列最终仍返回非零。固定 FOLD、模型及其余超参数，训练 SEED 与 Synapse 固定划分 seed=12345 无关。队列自动后台运行、独立日志与退出码；详细说明见 [SEED_QUEUE.md](SEED_QUEUE.md)。
+
+
+单次 train/test 与多种子队列默认 nohup，父入口先忽略 HUP，Conda 探测及激活在后台执行。启动返回仅表示提交成功；实际状态看退出码文件。同项目本机同训练 GPU 标识的队列互斥，重复提交退出7，阶段退出后仍有同组活跃子进程时停止整队列（6）。详见 SEED_QUEUE.md。

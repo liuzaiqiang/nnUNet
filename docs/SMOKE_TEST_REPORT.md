@@ -65,3 +65,12 @@
 - 使用模拟单次训练/测试入口和真实 nohup/setsid/wait/receipt，三个 seed（0、2222、3407）train/test 严格串行及 RUN_DIR 对应、评价 summary 检查 PASS；模拟失败17默认停止、CONTINUE_ON_ERROR=1 继续且总退出1、成功退出但缺 final 拒绝（4）、重复/非法 seed 和 ACDC 拒绝 PASS。此为队列与模拟入口测试，不是实际 common worker 或 GPU 端到端测试。
 - 逐字重建 research_seed.py，blob aadd0e6e3c5e5bed0f93289366bc510a7863f65d，py_compile PASS。实际 CPU Python/NumPy/PyTorch Conv2d 初始权重相同 seed 相同、不同 seed 不同，训练/验证增强器派生列表稳定且分离，边界检查 PASS。实际 CUDA 和增强多进程随机性未验收。
 - 修改后的公共 Shell、原生 CLI、Trainer、preflight 接线静态核对，完整项目/真实 Conda/GPU/数据/训练和预测仍 NOT RUN/BLOCKED。未启动正式训练。
+
+
+## 后台与串行调度复核
+
+- 最终 queue 文件 git hash-object=1786e911d6de9d8fcaab59bf5b601e2728845e56。远程 common 去除纯注释和空行后的 FNV-1a=0x32b3da3c，与隔离容器重建脚本一致。两文件 bash -n PASS。
+- 联动 common 执行代码、等价启动 wrapper 和模拟 Python CLI：Synapse/ColonDB 单次 train/test 后台返回约0.013–0.015秒，PID、独立日志、退出状态正确；ColonDB 继承无效 TopN 配置不触发 TopN。三种子真实 nohup/setsid/exec/wait 调度的18个训练、预测、评价起止事件完全串行，队列退出0。此组在 HUP 加固前完成，其他加固已生效。
+- 最终 queue 模拟阶段回归：训练失败默认停止17，继续模式最终1，测试失败19，缺 final 拒绝4，同项目同 GPU 重复拒绝7而另一 GPU 可运行，同组残留进程即使继续模式也停止6，PASS。
+- 最终 common 执行代码测试：后台返回即发送 HUP 仍成功（约0.013秒返回）；模拟 Conda info 需1秒但提交约0.012秒返回，后台激活及退出0，PASS。
+- 上述为 Shell 调度、模拟 CLI 和模拟 Conda，不是 GPU 或真实数据训练验收；完整 nnU-Net 端到端未运行。

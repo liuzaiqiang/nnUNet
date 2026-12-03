@@ -49,3 +49,8 @@ research/native_cli.py 在原生训练入口前调用 research_seed.apply_seed�
 ## 验收范围
 
 当前已对新队列精确文件执行 Bash 语法检查和模拟启动器测试；实际 CPU 随机初始化及种子派生通过。真实 Conda、完整 nnU-Net GPU 多种子训练、增强子进程随机性及测试端到端未运行。保持原先验收状态，不声称模型指标或显存已经通过验证。
+
+
+## 后台启动与队列互斥加固
+
+单次 train/test 和队列外层仍使用 nohup。派生子进程前忽略 SIGHUP，Conda 自动发现和激活均在后台 worker 中进行。队列内部通过 setsid、exec 和 wait 等待真实阶段退出，并检查同一进程组有无非僵尸子进程。正常收尾最多等待约2秒，仍有残留或无法检查时停止整个队列（退出6），不受 CONTINUE_ON_ERROR 影响。发现残留时尝试 TERM。同项目、本机、同 CUDA_VISIBLE_DEVICES 首设备标识的队列使用 logs/.queue_locks 下 flock 互斥；重复提交退出7，不同设备标识可分别排队。不要删除运行中的锁文件。保护不覆盖独立单次训练、其他 checkout、其他项目、设备别名或额外 TOPN_GPU，不是全机 GPU 调度器。进程自行脱离进程组、强制杀死或宕机时不保证全部清理。QUEUE_TEST 默认0，显式设1后训练和测试均串行。

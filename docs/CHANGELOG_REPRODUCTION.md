@@ -23,3 +23,6 @@
 14. 按补充要求将 TopN 限定为 Synapse 专属：Shell 其他数据集强制关闭；Trainer 在读取 TopN 配置前核对数据集名称及标签；观察器二次校验；非 Synapse config 不写 TopN 字段，测试不接受 TopN 候选路径。移除 ColonDB TopN 支持，不扩展 ACDC 或其他数据集。保留其他数据集原生 checkpoint、Conda、后台及既有数据适配。
 
 15. 只读学习 EMCAD sh/run_seed_queue.sh、单次 Synapse train/test 入口及 lib/experiment_paths.py，增加同一模型多种子串行后台队列（默认训练，可选逐 seed 测试）。新增 SEED 实际初始化及增强器 NumPy worker seed 列表、权重目录 seed 层级、日志与 config 记录，原生划分不变。公共入口新增队列私有同步/receipt 模式，单次仍后台。支持仅已有 Synapse/ColonDB，TopN 仍仅 Synapse。新增 SEED_QUEUE.md。真实 GPU 未运行。
+
+
+16. 复核后台与串行调度：仅调整 sh/nnunet_common.sh、sh/run_seed_queue.sh 及文档。Conda 探测移入后台；nohup 前忽略 HUP；同项目本机同训练 GPU 标识的队列 flock 互斥；wait 后检查阶段同组残留进程，异常强制停止。模型、Trainer、训练参数、TopN、数据集、原生 CLI 及指标 Python 文件未修改。
