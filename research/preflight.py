@@ -91,6 +91,13 @@ def main():
                 "train": tr, "val": va, "test": sorted(test),
                 "git_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
                 "selection": "native validation EMA pseudo Dice", "status": "UNVALIDATED"}
+    weight = os.environ.get("PRETRAINED_WEIGHT", "")
+    if weight:
+        with open(weight, "rb") as stream:
+            metadata["pretrained_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+        metadata["pretrained_weight"] = str(Path(weight).resolve())
+    else:
+        metadata["pretrained_weight"] = None
     (run / "config.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
     print(run)
 

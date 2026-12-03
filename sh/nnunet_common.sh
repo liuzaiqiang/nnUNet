@@ -61,6 +61,16 @@ reserve_run() { "$PYTHON_BIN" research/preflight.py "$NATIVE_DATASET" "$DATASET_
 printf 'PROJECT_DIR=%s\nDATA_ROOT=%s\nnnUNet_raw=%s\nnnUNet_preprocessed=%s\nPRETRAINED_DIR=%s\nNATIVE_DATASET=%s\nCONFIG=%s\nTRAINER=%s\nFOLD=%s\nMODE=%s\nGPU=%s\n' "$PROJECT_DIR" "$DATA_ROOT" "$nnUNet_raw" "$nnUNet_preprocessed" "$PRETRAINED_DIR" "$NATIVE_DATASET" "$CONFIG" "$TRAINER" "$FOLD" "$MODE" "$CUDA_VISIBLE_DEVICES" >&2
 case "$ACTION" in
   prepare)
+    # 若目标原生目录还不存在，ColonDB 直接读取 EMCAD 的固定划分；Synapse 必须有真实 NIfTI 病例 manifest。
+    if [[ ! -d "$nnUNet_raw/$NATIVE_DATASET" ]]; then
+      if [[ "$DATASET_KIND" == colondb ]]; then
+        COLONDB_SOURCE="${COLONDB_SOURCE:-$DATA_ROOT/polyp/target/ColonDB}"
+        "$PYTHON_BIN" research/stage_native.py "$NATIVE_DATASET" colondb "$COLONDB_SOURCE"
+      else
+        : "${SYNAPSE_MANIFEST:?需要独立病例划分和真实 NIfTI 的 manifest JSON；拒绝从 test_vol 选权重}"
+        "$PYTHON_BIN" research/stage_native.py "$NATIVE_DATASET" synapse "$SYNAPSE_MANIFEST"
+      fi
+    fi
     # 必须在预处理前建立人工划分并通过校验；官方规划仍使用 imagesTr 全体（含验证），需在论文声明。
     preflight prepare
     ID="${NATIVE_DATASET:7:3}"
@@ -77,6 +87,7 @@ case "$ACTION" in
           test -s "$PRETRAINED_WEIGHT"
           args+=(-pretrained_weights "$PRETRAINED_WEIGHT")
         fi
+        export PRETRAINED_WEIGHT
         RUN_DIR="$(reserve_run)"
         ;;
       resume|validate)

@@ -13,3 +13,6 @@
 - P0 风险：Synapse 真实训练病例完整体/空间元数据、独立患者验证清单及统一 HD95 尚未确认；ColonDB 视频级划分尚未确认。不要用人工构造 spacing 伪装物理空间，不要把训练切片随意拼接。
 - Synapse 映射由 EMCAD test_synapse.py:171–174 确认，1 aorta, 2 gallbladder, 3 left kidney, 4 right kidney, 5 liver, 6 pancreas, 7 spleen, 8 stomach。EMCAD utils/utils.py:492–498 颜色字典按颜色名排序而非 my_colors 的写法顺序；638–643 在 finally 关闭 figure。当前 nnU-Net 无对应自定义可视化入口，尚未移植该染色和统一指标。
 - 本次新增的是原生格式结构预检和七个 Shell 入口，不是 NPZ/H5 适配完成；未改变核心模型，未改 EMCAD。正式训练需显式许可 ALLOW_FORMAL_TRAIN=1；该开关不代表科研验收通过。
+
+- 追加 P0 风险：EMCAD utils/utils.py:410–435 中 GT 空且预测非空被赋 Dice/IoU=1，其他空情况 HD95=0，存在虚高重叠与虚低距离风险；参考工程不改动。统一指标待建立。
+- 新增 stage_native.py：ColonDB 共享源目录转换及 Synapse 真 NIfTI manifest 转换。尚未真实运行。当前仍无原始 EMCAD NPZ/H5 直接转换。

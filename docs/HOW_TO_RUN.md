@@ -1,6 +1,6 @@
 # 如何运行（未验收，不是可以直接开始正式训练的保证）
 
-在目标分支的项目根目录执行。原始数据转换和独立病例/视频划分先完成，再使用脚本。
+在目标分支的项目根目录执行。先确认独立病例/视频划分。ColonDB 准备入口可从 EMCAD 的公共目录进行原生格式转换；Synapse 需真实 NIfTI manifest。转换和训练均未在目标服务器验收。
 
 ```bash
 git fetch origin codex_deal_1
@@ -16,7 +16,7 @@ for f in sh/*.sh; do bash -n "$f" || exit 1; done
 NATIVE_DATASET 必须由实际转换后的目录名提供，以下 801/802 仅示例编号，不代表服务器已有这些目录。先设置共享原生数据目录及独立 splits_final.json（见 DATASET_ADAPTATION.md）。
 
 ```bash
-NATIVE_DATASET=Dataset801_Synapse bash sh/start_prepare_synapse.sh
+SYNAPSE_MANIFEST=/实际病例级清单.json NATIVE_DATASET=Dataset801_Synapse bash sh/start_prepare_synapse.sh
 NATIVE_DATASET=Dataset802_ColonDB bash sh/start_prepare_colondb.sh
 ```
 

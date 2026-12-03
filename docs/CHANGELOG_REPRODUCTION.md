@@ -6,3 +6,6 @@
 4. research/preflight.py：新增原生数据格式结构预检、固定 fold 0、plans 参数读取、实验目录及 config。不是原始数据转换器，不证明真实患者级划分。
 5. sh/：新增七个入口文件，原生准备、训练/验证/恢复、预测，统一配置和中文注释。没有改动原作者 CI shell。未执行。
 6. docs/：记录审计、数据阻塞、配置与命令；尚未完整逐行注释 279 个 Python 文件。
+
+7. research/stage_native.py：新增明确固定划分的 ColonDB 与 Synapse NIfTI 转换、只读源数据、哈希及文件结构检查。未运行真实数据。
+8. docs/NNUNET_MODEL_GUIDE.md：中文模型学习手册，覆盖原生框架、版本区别、原生训练及验证、指标与剩余风险。
