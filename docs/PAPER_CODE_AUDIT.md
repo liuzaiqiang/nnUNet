@@ -16,3 +16,5 @@
 
 - 追加 P0 风险：EMCAD utils/utils.py:410–435 中 GT 空且预测非空被赋 Dice/IoU=1，其他空情况 HD95=0，存在虚高重叠与虚低距离风险；参考工程不改动。统一指标待建立。
 - 新增 stage_native.py：ColonDB 共享源目录转换及 Synapse 真 NIfTI manifest 转换。尚未真实运行。当前仍无原始 EMCAD NPZ/H5 直接转换。
+
+- 新增 research/evaluate_native.py，按非背景病例-类别宏平均，空 GT 非空预测计 Dice=0，双方空为未定义，空表面距离不填 0，报告缺失数。该口径不同于 EMCAD 历史实现，所有模型需要统一重算。HD95/ASSD 用真实 spacing（Synapse）或 pixel（ColonDB），合成指标测试通过，真实 3D 数据未验证。可选 overlay 按参考 EMCAD 的颜色字典构造、overlay_masks 及 alpha=0.5 实现，实际渲染尚未验收。

@@ -38,6 +38,10 @@ PRETRAINED_WEIGHT="${PRETRAINED_WEIGHT:-}"
 CHECKPOINT_NAME="${CHECKPOINT_NAME:-checkpoint_best.safetensors}"
 # 默认保留原作者 mirroring TTA；可在实验前显式设置 DISABLE_TTA=1，不能事后按测试指标挑选。
 DISABLE_TTA="${DISABLE_TTA:-0}"
+# 指标默认在测试预测完成后独立计算；0 只做原生预测，不计算指标。禁止根据测试指标切换模型或重新选择权重。
+EVALUATE="${EVALUATE:-1}"
+# SAVE_PNG=1 将为所有测试病例逐切片绘制论文叠加图及 FP/FN，可能明显增加磁盘和耗时。默认只生成真实无损预测和 CSV/JSON。
+SAVE_PNG="${SAVE_PNG:-0}"
 # 概率文件较大，默认关闭；开启时仍保存原始预测标签图。
 SAVE_PROBABILITY="${SAVE_PROBABILITY:-0}"
 # MODE=validate 或 resume 复用原先的 RUN_DIR；新建训练默认 train。
@@ -127,7 +131,13 @@ case "$ACTION" in
     if [[ "$SAVE_PROBABILITY" == 1 ]]; then args+=(--save_probabilities); fi
     echo "CHECKPOINT=$model/fold_$FOLD/$CHECKPOINT_NAME OUTPUT=$out"
     run_cli nnunetv2.inference.predict_from_raw_data predict_entry_point_modelfolder -i "$nnUNet_raw/$NATIVE_DATASET/imagesTs" -o "$out/predictions" -m "$model" -f "$FOLD" -chk "$CHECKPOINT_NAME" -npp "$WORKERS" -nps "$WORKERS" "${args[@]}" 2>&1 | tee "$out/test.log"
-    # 当前仅运行原生预测，不把尚未实现的统一指标和 Overlay 误称为完成。
+    # 独立评价读取预先固定的原生测试标签，不修改原生预测，也不参与训练或权重选择。
+    [[ "$EVALUATE" =~ ^[01]$ && "$SAVE_PNG" =~ ^[01]$ ]] || exit 2
+    if [[ "$EVALUATE" == 1 ]]; then
+      eval_args=()
+      if [[ "$SAVE_PNG" == 1 ]]; then eval_args+=(--save-png); fi
+      "$PYTHON_BIN" research/evaluate_native.py "$nnUNet_raw/$NATIVE_DATASET" "$out/predictions" "$out/evaluation" "$DATASET_KIND" "${eval_args[@]}" 2>&1 | tee "$out/evaluation.log"
+    fi
     ;;
   *) exit 2;;
 esac
