@@ -21,7 +21,13 @@ TORCH_INDEX_URL="${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu126}"
 export PIP_INDEX_URL="${PIP_INDEX_URL:-https://pypi.org/simple}"
 export PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONNOUSERSITE=1 PYTHONUNBUFFERED=1 MPLBACKEND=Agg
 # 指定已有 Conda base，空值时通过当前 conda 或 CONDA_EXE 自动发现，不硬编码服务器用户名。
-CONDA_BASE="${CONDA_BASE:-}"
+if [[ ! -v CONDA_BASE ]]; then
+  CONDA_BASE="/home/mlf/anaconda3"
+  [[ -f "$CONDA_BASE/etc/profile.d/conda.sh" ]] || CONDA_BASE=""
+fi
+CONDA_BASE="${CONDA_BASE-}"
+# 可显式指定自定义 Conda 环境的绝对路径或环境名；未指定时按 ENV_NAME 创建环境。
+CONDA_ENV_PREFIX="${CONDA_ENV_PREFIX-}"
 # 已存在环境默认拒绝操作，显式 REUSE_ENV=1 才允许在用户已有的同名环境内安装依赖；不会重建或删除。
 REUSE_ENV="${REUSE_ENV:-0}"
 [[ "$REUSE_ENV" =~ ^[01]$ ]] || exit 2
@@ -69,14 +75,24 @@ test -f "$CONDA_BASE/etc/profile.d/conda.sh"
 set +u
 source "$CONDA_BASE/etc/profile.d/conda.sh"
 set -u
-ENV_JSON="$(conda env list --json)"
-if printf '%s' "$ENV_JSON" | "$CONDA_BASE/bin/python" -c 'import sys,json,pathlib; sys.exit(0 if any(pathlib.Path(p).name==sys.argv[1] for p in json.load(sys.stdin)["envs"]) else 1)' "$ENV_NAME"; then
-  [[ "$REUSE_ENV" == 1 ]] || { echo "环境已存在：$ENV_NAME；拒绝默认修改，核实后设置 REUSE_ENV=1" >&2; exit 2; }
+TARGET_ENV="${CONDA_ENV_PREFIX:-$ENV_NAME}"
+# 禁止对 base 安装；绝对路径使用 -p，环境名使用 -n，均先检查是否已存在。
+if [[ "$TARGET_ENV" == /* ]]; then
+  TARGET_ENV="$(realpath -m "$TARGET_ENV")"
+  [[ "$TARGET_ENV" != "$(realpath "$CONDA_BASE")" ]] || { echo '拒绝修改 base' >&2; exit 2; }
+  CREATE_ARGS=(-p "$TARGET_ENV")
 else
-  step 01_create_conda_env conda create -y -n "$ENV_NAME" "python=$PYTHON_VERSION" pip
+  [[ "$TARGET_ENV" =~ ^[A-Za-z0-9_-]+$ && "$TARGET_ENV" != base && "$TARGET_ENV" != root ]] || { echo '非法环境名' >&2; exit 2; }
+  CREATE_ARGS=(-n "$TARGET_ENV")
+fi
+ENV_JSON="$(conda env list --json)"
+if printf '%s' "$ENV_JSON" | "$CONDA_BASE/bin/python" -c 'import sys,json,pathlib; t=pathlib.Path(sys.argv[1]); sys.exit(0 if any((pathlib.Path(p).resolve()==t.resolve() if t.is_absolute() else pathlib.Path(p).name==t.name) for p in json.load(sys.stdin)["envs"]) else 1)' "$TARGET_ENV" || [[ "$TARGET_ENV" == /* && -e "$TARGET_ENV" ]]; then
+  [[ "$REUSE_ENV" == 1 ]] || { echo "环境已存在：$TARGET_ENV；拒绝默认修改，核实后设置 REUSE_ENV=1" >&2; exit 2; }
+else
+  step 01_create_conda_env conda create -y "${CREATE_ARGS[@]}" "python=$PYTHON_VERSION" pip
 fi
 set +u
-conda activate "$ENV_NAME"
+conda activate "$TARGET_ENV"
 set -u
 python -c 'import sys; assert sys.version_info[:2]==(3,11), sys.version'
 # 先安装官方 CUDA wheel，再用 constraints 约束后续解析，避免普通 PyPI 重新替换 CUDA 版本。
@@ -123,4 +139,4 @@ PY
 python -m pip freeze > "$LOG_DIR/pip-freeze.txt"
 conda list --explicit > "$LOG_DIR/conda-explicit.txt"
 git rev-parse HEAD > "$LOG_DIR/git-commit.txt"
-printf '[COMPLETE] conda activate %s; GPU convolution check is not full nnU-Net model acceptance.\n' "$ENV_NAME"
+printf '[COMPLETE] conda activate %s; GPU convolution check is not full nnU-Net model acceptance.\n' "$TARGET_ENV"

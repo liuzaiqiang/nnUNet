@@ -1071,6 +1071,10 @@ class nnUNetTrainer(object):
         mod.decoder.deep_supervision = enabled
 
     def on_train_start(self):
+        # Optional research observation is isolated from the native training/validation algorithm.
+        from nnunetv2.training.topn_observer import TopNObserver, config_from_env
+        topn_config = config_from_env()
+        self._research_topn = TopNObserver(self, topn_config) if topn_config else None
         if not self.was_initialized:
             self.initialize()
 
@@ -1339,6 +1343,12 @@ class nnUNetTrainer(object):
             self.save_checkpoint(join(self.output_folder, 'checkpoint_latest.safetensors'))
 
         self._maybe_save_checkpoint_best()
+
+        # The original best/latest rules run first. TopN uses internal pseudo Dice only.
+        # Skip optional external work if the native trainer is about to exit gracefully.
+        observer = getattr(self, '_research_topn', None)
+        if observer is not None and not exit_now:
+            observer.on_epoch_end(self)
 
         if self.global_rank == 0:
             self._maybe_plot_progress(force=exit_now or self.current_epoch == self.num_epochs - 1)

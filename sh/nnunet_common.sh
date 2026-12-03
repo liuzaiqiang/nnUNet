@@ -43,7 +43,23 @@ export nnUNet_preprocessed="${nnUNet_preprocessed:-$DATA_ROOT/nnUNet_preprocesse
 # OUTPUT_ROOT 是本项目独立训练结果根，和原始数据完全分离。
 # 参数详解：训练结果写入本项目 model_pth，和共享输入资产严格区分。这是输出根而不是预训练输入目录。实际训练目录会继续拼接数据集、Trainer、配置、真实 patch、batch、epoch、优化器、学习率、预训练哈希和 fold，最后增加唯一时间标识，避免不同实验覆盖。
 export OUTPUT_ROOT="${OUTPUT_ROOT:-$PROJECT_DIR/model_pth}"
-# PYTHON_BIN 必须是安装了本分支的独立环境；此处不自动修改 EMCAD 的 Conda。
+# 两个服务器环境配置开关：可在此修改默认值，亦可在启动命令前临时指定；安装环境名称默认 nnunet，不借用 TransUNet/EMCAD。
+# 若没有显式配置 CONDA_BASE，优先尝试下方默认路径；不存在时从当前 CONDA_EXE 或 conda 自动定位实际 base。
+if [[ ! -v CONDA_BASE ]]; then
+  CONDA_BASE="/home/mlf/anaconda3"
+  if [[ ! -f "$CONDA_BASE/etc/profile.d/conda.sh" ]]; then
+    if [[ -n "${CONDA_EXE:-}" && -x "$CONDA_EXE" ]]; then
+      CONDA_BASE="$("$CONDA_EXE" info --base)"
+    elif command -v conda >/dev/null 2>&1; then
+      CONDA_BASE="$(conda info --base)"
+    fi
+  fi
+fi
+CONDA_BASE="${CONDA_BASE-/home/mlf/anaconda3}"
+# CONDA_ENV_PREFIX 支持绝对环境路径或 Conda 环境名。两变量显式置空表示不自动激活（用于已经配置好的非 Conda 环境）。
+CONDA_ENV_PREFIX="${CONDA_ENV_PREFIX-${CONDA_BASE:+$CONDA_BASE/envs/nnunet}}"
+export CONDA_BASE CONDA_ENV_PREFIX
+# PYTHON_BIN 默认取激活环境后的 python，若显式覆盖，请确保它属于期望的环境。
 # 参数详解：指定真正执行 nnU-Net 的 Python 解释器，默认采用已经激活的 Conda 环境中的 python。启动前使用 conda activate nnunet；必要时可提供解释器绝对路径。后台进程继承启动时的环境，不会因为退出 SSH 自动切换 Python，导入检查将拒绝其他 nnU-Net 工作树。
 PYTHON_BIN="${PYTHON_BIN:-python}"
 # GPU 选择由调用者指定；物理 GPU 经过 CUDA_VISIBLE_DEVICES 映射为逻辑设备。
@@ -115,6 +131,27 @@ COLONDB_SOURCE="${COLONDB_SOURCE:-$DATA_ROOT/polyp/target/ColonDB}"
 [[ "$NATIVE_DATASET" =~ ^Dataset[0-9]{3}_[A-Za-z0-9_-]+$ ]] || { echo 'invalid NATIVE_DATASET' >&2; exit 2; }
 [[ "$WORKERS" =~ ^[1-9][0-9]*$ ]] || exit 2
 [[ "$CONFIG" == 2d ]] || { echo '本轮入口仅允许 2d；其他配置需要独立审计' >&2; exit 2; }
+# TopN 只作用于训练/恢复；0 完全关闭额外外部测试，1 启用动态前 N。原生 checkpoint_best/latest/final 不受影响。
+# 排名使用内部验证本轮 mean_fg_dice（pseudo Dice），与外部完整病例 Dice 不同；外部指标只用于观察和命名。
+export TOPN_ENABLED="${TOPN_ENABLED:-1}"
+# 默认保留 6 个候选；榜单满后仅严格超过末位内部 Dice 才能入榜，持平不淘汰早期权重。N 不包括原生 checkpoint。
+export TOPN_SIZE="${TOPN_SIZE:-6}"
+# 阈值使用百分数 0..100。内部 patch pseudo Dice 和 EMCAD 体级 Dice 口径不同，默认 0，不照搬 84.10。
+export TOPN_DICE_THRESHOLD="${TOPN_DICE_THRESHOLD:-0}"
+# 完整外部推理在独立进程执行，cuda 默认；若同卡显存不足，可指定独立物理卡 TOPN_GPU=1 或 TOPN_DEVICE=cpu。
+export TOPN_DEVICE="${TOPN_DEVICE:-cuda}"
+export TOPN_GPU="${TOPN_GPU:-}"
+# 独立进程预处理、导出并行度默认 1，减轻训练数据增强进程同时占用 CPU/RAM 的压力。
+export TOPN_WORKERS="${TOPN_WORKERS:-1}"
+# 默认与独立测试相同的镜像 TTA；固定实验配置，禁止依据外部测试结果更改。
+export TOPN_DISABLE_TTA="${TOPN_DISABLE_TTA:-$DISABLE_TTA}"
+[[ "$TOPN_ENABLED" =~ ^[01]$ ]] || { echo 'TOPN_ENABLED must be 0 or 1' >&2; exit 2; }
+if [[ "$TOPN_ENABLED" == 1 ]]; then
+  [[ "$TOPN_SIZE" =~ ^[1-9][0-9]*$ && "$TOPN_WORKERS" =~ ^[1-9][0-9]*$ ]] || { echo 'invalid TopN size/workers' >&2; exit 2; }
+  [[ "$TOPN_DICE_THRESHOLD" =~ ^[0-9]+([.][0-9]+)?$ && "$TOPN_DISABLE_TTA" =~ ^[01]$ ]] || { echo 'invalid TopN threshold/TTA' >&2; exit 2; }
+  [[ "$TOPN_DEVICE" == cuda || "$TOPN_DEVICE" == cpu ]] || { echo 'invalid TOPN_DEVICE' >&2; exit 2; }
+  [[ -z "$TOPN_GPU" || ( "$TOPN_DEVICE" == cuda && "$TOPN_GPU" =~ ^[0-9]+$ ) ]] || { echo 'invalid TOPN_GPU' >&2; exit 2; }
+fi
 # 长任务默认后台执行。父进程只完成轻量检查、创建独立日志及启动 worker；实际数据转换、模型训练和预测全部在 nohup 子进程内。
 # 每次运行均保留唯一日志、PID 和最终退出码。PID 是监督整个流程的 Bash 进程，而不是某个 Python 子进程或 GPU 编号。
 if [[ "$BACKGROUND_WORKER" == 0 ]]; then
@@ -145,6 +182,20 @@ if [[ "$BACKGROUND_WORKER" == 0 ]]; then
   printf '查看日志: tail -f %q\n' "$JOB_LOG_FILE"
   exit 0
 fi
+# 在后台监督进程中自动激活指定环境；错误进入日志并记录非零退出码，不回落到错误的 Python。
+if [[ -n "$CONDA_BASE" || -n "$CONDA_ENV_PREFIX" ]]; then
+  [[ -n "$CONDA_BASE" && -n "$CONDA_ENV_PREFIX" && -f "$CONDA_BASE/etc/profile.d/conda.sh" ]] || { echo "无效 Conda 配置: $CONDA_BASE / $CONDA_ENV_PREFIX" >&2; exit 2; }
+  set +u
+  source "$CONDA_BASE/etc/profile.d/conda.sh"
+  conda activate "$CONDA_ENV_PREFIX"
+  set -u
+  echo "CONDA_BASE=$CONDA_BASE CONDA_ENV_PREFIX=$CONDA_ENV_PREFIX CONDA_PREFIX=${CONDA_PREFIX:-}"
+else
+  echo 'Conda 自动激活已显式关闭，使用当前 Python 环境'
+fi
+# 非训练入口不运行 TopN。关闭开关不修改原生训练算法。
+if [[ "$ACTION" != train || "$MODE" == validate ]]; then export TOPN_ENABLED=0; fi
+"$PYTHON_BIN" -c 'from nnunetv2.training.topn_observer import config_from_env; print("TOPN_CONFIG", config_from_env())'
 # 通过带 __main__ 保护的入口执行原生 CLI，避免多进程 spawn 重复执行父进程入口。
 run_cli() { "$PYTHON_BIN" -u research/native_cli.py "$@"; }
 # 验证实际导入的是本工作树，避免使用 pip 安装的另一个版本。
@@ -188,6 +239,7 @@ case "$ACTION" in
       resume|validate)
         : "${RUN_DIR:?请设置原训练 RUN_DIR}"
         export RUN_DIR
+        [[ -z "$PRETRAINED_WEIGHT" ]] || { echo 'resume/validate 不接受预训练权重' >&2; exit 2; }
         preflight verify
         test -d "$RUN_DIR/$NATIVE_DATASET/${TRAINER}__${PLANS}__${CONFIG}/fold_$FOLD"
         if [[ "$MODE" == resume ]]; then
@@ -196,10 +248,12 @@ case "$ACTION" in
         else
           args+=(--val --val_best)
         fi
-        [[ -z "$PRETRAINED_WEIGHT" ]] || { echo 'resume/validate 不接受预训练权重' >&2; exit 2; }
         ;;
       *) echo 'MODE 必须为 train/resume/validate' >&2; exit 2;;
     esac
+    # 禁止两个训练/恢复/内部验证任务同时写同一个实验目录；测试只读另行执行。
+    exec 8>"$RUN_DIR/.research_train.lock"
+    flock -n 8 || { echo 'RUN_DIR 正被另一训练任务使用' >&2; exit 2; }
     export nnUNet_results="$RUN_DIR"
     # 监督进程已经把 stdout/stderr 重定向到项目 logs/，不重复创建一份训练日志。
     echo "RUN_DIR=$RUN_DIR LOG_FILE=$JOB_LOG_FILE"
@@ -212,7 +266,12 @@ case "$ACTION" in
     export RUN_DIR
     preflight verify
     model="$RUN_DIR/$NATIVE_DATASET/${TRAINER}__${PLANS}__${CONFIG}"
-    [[ "$CHECKPOINT_NAME" == checkpoint_best.safetensors || "$CHECKPOINT_NAME" == checkpoint_final.safetensors || "$CHECKPOINT_NAME" == checkpoint_best.pth || "$CHECKPOINT_NAME" == checkpoint_final.pth ]] || exit 2
+    # 默认使用原生独立验证选出的权重。若明确指定 topn/epoch_*.pth，只作轨迹复查，不得按测试指标选择正式结果。
+    if [[ "$CHECKPOINT_NAME" =~ ^topn/epoch_[0-9]+_dice_([0-9]+\.[0-9]{4}|NA)_hd95_([0-9]+\.[0-9]{4}|NA)\.pth$ ]]; then
+      echo '[OBSERVATION ONLY] 显式复查 TopN 候选，不是独立测试模型选择'
+    else
+      [[ "$CHECKPOINT_NAME" == checkpoint_best.safetensors || "$CHECKPOINT_NAME" == checkpoint_final.safetensors || "$CHECKPOINT_NAME" == checkpoint_best.pth || "$CHECKPOINT_NAME" == checkpoint_final.pth ]] || exit 2
+    fi
     test -s "$model/fold_$FOLD/$CHECKPOINT_NAME"
     test -s "$model/plans.json"
     test -s "$model/dataset.json"

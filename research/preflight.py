@@ -145,6 +145,8 @@ def main():
         metadata["pretrained_weight"] = str(Path(weight).resolve())
     else:
         metadata["pretrained_weight"] = None
+    from nnunetv2.training.topn_observer import config_from_env
+    metadata["topn_observation"] = config_from_env()
     (run / "config.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
     print(run)
 

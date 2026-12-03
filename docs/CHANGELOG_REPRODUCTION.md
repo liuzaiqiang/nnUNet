@@ -17,3 +17,5 @@
 11. Synapse 恢复原作者五折规则；固定外部 18/12，使用官方 generate_crossval_split，不手工分 val；ColonDB 不变。旧单折文件拒绝覆盖。新增默认原生数据集编号、上四级 Synapse manifest 路径、Trainer/SGD/预训练标识等核心参数目录；恢复/测试核对 config 元数据。原生 CLI 使用受保护主模块入口。七个研究 shell 的核心参数补充中文解释，后台逻辑保留。新增后台 Conda 安装脚本 install_nnunet.sh；更新学习手册和运行说明。尚未完成全项目每行 200 字注释，目标 GPU 环境及真实数据未运行。
 
 12. paths.py 增加预训练相对路径解析，原生 load_pretrained_weights 接入，新增默认与显式路径测试；绝对路径不变，恢复/测试路径不变。旧 CLI 相对路径改为共享根语义，若需指定当前目录请使用绝对路径。
+
+13. 只读审计 EMCAD 的 trainer.py、utils/synapse_candidate_selection.py、test_topn_port.py 和 Synapse launcher，新增 nnunetv2/training/topn_observer.py、原生 epoch-end opt-in 观察钩子及单元测试。内部验证 pseudo Dice 排名，独立子进程评估外部全病例，保存真实 .pth（仅推理）及动态前 N、CSV/JSONL/manifest、报告和回滚归档；原生 safetensors 保存规则不变。七个 TopN 相关开关集中到公共 shell，训练 config 保存观察配置；六个实验入口自动加载指定 Conda，安装入口支持自定义环境路径/名称；同 RUN_DIR 写任务加锁。

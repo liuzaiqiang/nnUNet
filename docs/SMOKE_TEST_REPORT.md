@@ -45,3 +45,12 @@
 - 公共 shell 去除纯注释和空行后的代码文本 FNV-1a（Unicode 字符）=0x1356f81，与 GitHub 提取结果一致；该代码 bash -n PASS。使用六个等价的三行启动入口与模拟 Python CLI、模拟预处理目录/模型文件，六项后台提交、fold 日志命名、退出状态 PASS；并非完整安装或真实 Python 原生 CLI 调用测试。
 - install_nnunet.sh 使用明确不存在的 CONDA_BASE 验证 nohup 启动、日志/PID、失败 exitcode=1，PASS；未实际下载、创建或修改 Conda 环境。真实 CUDA、依赖安装和模型验收仍 NOT RUN/BLOCKED。
 - 学习指南 NNUNET_MODEL_GUIDE.md 共 7774 个汉字（不含其他字符）。七个原有 Shell 核心参数已补充中文说明，但项目全部 Python/其他代码逐行至少 200 字注释未完成，不计为 PASS。
+
+## TopN 与 Conda 自动激活本轮测试
+
+- 静态核对 EMCAD 参考提交中的候选排名、完整指标调用、manifest 与淘汰机制；核对 nnU-Net 原生 train_step、validation no_grad、epoch end、predictor 的 eval/inference_mode 和 checkpoint 载入流程。
+- 当前容器 GitHub DNS 不可用；从已暂存远程 observer 源码重建纯榜单部分（FNV-1a af41b2d1）及 snapshot 方法（FNV-1a 1bac36b3），核对逐字符哈希一致；对这两个片段执行 py_compile 和隔离测试，不声称整个源码已经执行。
+- 7轮模拟：阈值、严格末位、持平、外部 score/epoch 注入拒绝、模拟推理失败不改变入榜（NA）、最多2个活动权重、历史记录、正常恢复、回滚归档 PASS。
+- 300轮模拟：N=6，26次模拟完整观察，最终榜单与全部入榜历史按内部 Dice/epoch 排序前6完全一致，权重数6，PASS。
+- CPU Conv2d+BatchNorm2d+SGD 小网络：真实 torch.save .pth 后使用 weights_only=True 读取，参数及缓冲区、训练模式、梯度、动量及 PyTorch RNG 状态未改变，PASS。未执行真实 nnU-Net 预测。
+- 新增 nnunetv2/tests/test_topn_observer.py 便于目标环境复测；真实完整12病例的推理、实际 .pth 原生 predictor 载入、GPU 峰值显存、全分支 Shell 端到端和 Conda 激活均未在用户服务器执行。正式 GPU 验收依然 BLOCKED/NOT RUN。

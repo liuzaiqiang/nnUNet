@@ -57,3 +57,16 @@ sh/ 下六个 start_*.sh 通过 nnunet_common.sh 统一后台化；不需要手�
 - 安装默认 Python 3.11、torch 2.8.0+cu126、torchvision 0.23.0+cu126，版本满足仓库约束，但不是原作者精确锁定的组合。GPU 驱动需支持 CUDA 12.6 wheel；实际安装、显卡驱动和依赖兼容性未在目标机器验证。安装脚本默认后台运行，输出总日志、阶段日志、PID 和 exitcode，已存在 nnunet 环境默认拒绝修改。REQUIRE_CUDA=0 允许无卡安装但不代表 GPU 验收通过。
 
 直接使用原生 CLI 的 -pretrained_weights 相对路径同样解析到 PRETRAINED_DIR（默认上四级 pretrained_pth）；若要从当前目录加载其他文件，请传入绝对路径。恢复与推理的 checkpoint 仍从显式 RUN_DIR/原生模型目录读取，不受此解析影响。原作者其他通用数据转换工具、模型下载工具和预训练专用 Trainer 仍有其各自明确的输入参数；本轮未声称整个仓库所有历史工具都改为无参数自动定位。
+
+## TopN 观察与服务器环境
+
+新增默认后台 TopN（TOPN_ENABLED=1、TOPN_SIZE=6、TOPN_DICE_THRESHOLD=0），按内部验证 pseudo Dice 入榜，外部测试完整推理只用于观察。正式独立测试实验建议 TOPN_ENABLED=0。权重、榜单、日志与边界说明见 [TOPN_OBSERVATION.md](TOPN_OBSERVATION.md)。
+
+六个实验脚本自动激活 Conda，默认 base /home/mlf/anaconda3（未指定且不存在时自动发现），默认环境 base/envs/nnunet。自定义服务器：
+
+```bash
+CONDA_BASE=/home/lzq/lzqEnvs/miniconda3 CONDA_ENV_PREFIX=/home/lzq/lzqEnvs/miniconda3/envs/nnunet bash sh/start_prepare_synapse.sh
+CONDA_BASE=/home/lzq/lzqEnvs/miniconda3 CONDA_ENV_PREFIX=nnunet bash sh/install_nnunet.sh
+```
+
+不需要手工 conda activate；显式 CONDA_BASE= CONDA_ENV_PREFIX= 可禁用自动激活（仅在已有正确 Python 时使用）。安装脚本用于创建/安装环境，必须等安装成功再准备数据。
