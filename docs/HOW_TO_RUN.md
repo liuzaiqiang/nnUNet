@@ -79,3 +79,11 @@ CONDA_BASE=/home/lzq/lzqEnvs/miniconda3 CONDA_ENV_PREFIX=nnunet bash sh/install_
 单次 train/test 与多种子队列默认 nohup，父入口先忽略 HUP，Conda 探测及激活在后台执行。启动返回仅表示提交成功；实际状态看退出码文件。同项目本机同训练 GPU 标识的队列互斥，重复提交退出7，阶段退出后仍有同组活跃子进程时停止整队列（6）。详见 SEED_QUEUE.md。
 
 队列允许重复 seed，例如 `ALLOW_FORMAL_TRAIN=1 bash sh/run_seed_queue.sh synapse 2222 2222 3407 2222`；每个位置均启动独立新训练，按每次实际开始的秒级时间戳区分回执（seed_2222_YYYYMMDDHHMMSS），权重及日志不会复用前次目录。
+
+## 启动参数与权重溯源
+
+原有 config.json 仍是首次训练核心参数、病例划分、Plans 哈希、预训练权重哈希和 TopN 配置的权威记录；原生 plans.json、dataset.json、dataset_fingerprint.json、debug.json、training_log 和 checkpoint 仍由原 Trainer 生成。新增 initial_launch 关联首次训练日志、PID、退出码及相对 launch.json 路径。
+
+所有六个公开入口及队列子任务在后台日志打印 [LAUNCH SETTINGS]、[PARAM]、[COMMAND]；训练/恢复/内部验证在真正运行 CLI 前打印原 config.json。新 launch_metadata.py 只记录显式参数白名单，采集实际命令 argv、Python/Conda 及关键包版本、主机、Git 提交/分支/已跟踪文件变动、GPU 清单与驱动、配置文件 SHA-256。测试额外记录启动时选中 checkpoint 的 SHA-256、训练 seed、预测及独立评价命令；不读取图像像素、不初始化 CUDA、不转储整个环境。可选探测缺失或超时记为 error/null，不伪造值。仅启动时一次采集，非每 epoch。
+
+持久化路径：项目 logs/ 与对应 .log 同名的 .launch.json；训练、恢复、内部验证在 RUN_DIR/launch_records/本次日志名/launch.json 和 exit_status.txt；测试在 RUN_DIR/test_results/predict_随机后缀/launch.json 和 exit_status.txt。准备任务只存全局 launch.json，记录实际规划命令，转换命令写日志。早期激活或预检失败时可能还未生成 JSON，此时查询原 .log 和 .exitcode。所有记录在后台执行，不阻塞前台提交。恢复及测试不会覆盖首次 config.json。测试权重哈希是启动时读取的文件，勿同时修改该权重。Git dirty 状态不是完整源码快照，数据集 JSON/划分哈希也不是全部图像哈希。实际训练增强进程数、优化器、loss、AMP 等以原生 debug.json 和训练日志为准，WORKERS 为预处理/预测 worker 参数，不等同训练增强进程数。TopN 仍仅 Synapse；非 Synapse 不记录无效 TopN 参数。没有新增训练算法或改变原生超参数。

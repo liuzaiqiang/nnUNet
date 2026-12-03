@@ -146,6 +146,15 @@ def main():
                 "train": tr, "val": va, "test": sorted(test),
                 "git_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
                 "selection": "native validation EMA pseudo Dice", "status": "UNVALIDATED"}
+    # 首次训练日志直接关联；续训和测试不会重写 config.json。
+    if os.environ.get("JOB_LOG_FILE"):
+        log_path = Path(os.environ["JOB_LOG_FILE"])
+        metadata["initial_launch"] = {
+            "job_log": str(log_path),
+            "pid_file": os.environ.get("JOB_PID_FILE"),
+            "exit_file": os.environ.get("JOB_EXIT_FILE"),
+            "launch_json": str(Path("launch_records") / log_path.stem / "launch.json"),
+        }
     if weight:
         metadata["pretrained_sha256"] = weight_hash
         metadata["pretrained_weight"] = str(Path(weight).resolve())

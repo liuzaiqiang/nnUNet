@@ -10,12 +10,22 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   DATASET_KIND="$3"
   ACTION="$4"
   JOB_EXIT_FILE="${JOB_LOG_FILE%.log}.exitcode"
+  JOB_PID_FILE="${JOB_LOG_FILE%.log}.pid"
+  JOB_LAUNCH_FILE="${JOB_LOG_FILE%.log}.launch.json"
+  JOB_RECORD_DIR=""
   # EXIT trap 保存整个后台流程的真实退出码（包含预检、预处理、Python 和评价失败），不把 nohup 成功启动当成训练成功。
   finish_background_job() {
     local rc="$1"
     printf '[END] %s exit_code=%s\n' "$(date -Is)" "$rc"
     if ! printf '%s\n' "$rc" > "${JOB_EXIT_FILE}.tmp" || ! mv -f -- "${JOB_EXIT_FILE}.tmp" "$JOB_EXIT_FILE"; then
       echo '[ERROR] 无法保存退出状态，请检查日志目录' >&2
+    fi
+    # 在权重/测试目录旁保留本次任务退出状态，原始 config.json 不覆盖。
+    if [[ -n "$JOB_RECORD_DIR" && -d "$JOB_RECORD_DIR" ]]; then
+      if ! printf 'ended_at=%s\nexit_code=%s\n' "$(date -Is)" "$rc" > "$JOB_RECORD_DIR/exit_status.txt.tmp" ||
+         ! mv -f -- "$JOB_RECORD_DIR/exit_status.txt.tmp" "$JOB_RECORD_DIR/exit_status.txt"; then
+        echo '[ERROR] 无法保存本地退出状态' >&2
+      fi
     fi
   }
   trap 'finish_background_job "$?"' EXIT
@@ -202,6 +212,23 @@ if [[ "$BACKGROUND_WORKER" == 0 ]]; then
   exit 0
 fi
 # 在后台监督进程中自动激活指定环境；错误进入日志并记录非零退出码，不回落到错误的 Python。
+# 仅记录科研参数，不转储整个环境（避免泄露令牌或密码）。激活失败也可从日志检查请求值。
+LAUNCH_KEYS=(PROJECT_DIR SHARED_ROOT DATA_ROOT nnUNet_raw nnUNet_preprocessed OUTPUT_ROOT PRETRAINED_DIR
+  DATASET_KIND NATIVE_DATASET ACTION MODE CONFIG TRAINER PLANS FOLD SEED PYTHONHASHSEED
+  WORKERS nnUNet_n_proc_DA nnUNet_compile CUDA_VISIBLE_DEVICES PYTHON_BIN CONDA_BASE CONDA_ENV_PREFIX CONDA_PREFIX
+  SYNAPSE_MANIFEST COLONDB_SOURCE PRETRAINED_WEIGHT CHECKPOINT_NAME DISABLE_TTA EVALUATE SAVE_PNG SAVE_PROBABILITY
+  TOPN_ENABLED TOPN_SIZE TOPN_DICE_THRESHOLD TOPN_DEVICE TOPN_GPU TOPN_WORKERS TOPN_DISABLE_TTA
+  ALLOW_FORMAL_TRAIN RUN_PURPOSE QUEUE_SYNC QUEUE_TEST CONTINUE_ON_ERROR QUEUE_RECEIPT_DIR
+  RUN_DIR nnUNet_results JOB_LOG_FILE JOB_PID_FILE JOB_EXIT_FILE JOB_LAUNCH_FILE SELECTED_CHECKPOINT TEST_OUTPUT)
+print_launch_settings() {
+  local name
+  printf '[LAUNCH SETTINGS] time=%s pid=%s\n' "$(date -Is)" "$$"
+  for name in "${LAUNCH_KEYS[@]}"; do
+    if [[ "$DATASET_KIND" != synapse && "$name" == TOPN_* && "$name" != TOPN_ENABLED ]]; then continue; fi
+    printf '[PARAM] %-26s = %q\n' "$name" "${!name-}"
+  done
+}
+print_launch_settings
 if [[ ! -v CONDA_BASE ]]; then
   CONDA_BASE="/home/mlf/anaconda3"
   if [[ ! -f "$CONDA_BASE/etc/profile.d/conda.sh" ]]; then
@@ -231,7 +258,22 @@ if [[ "$DATASET_KIND" == synapse && "$ACTION" == train && "$MODE" != validate ]]
   "$PYTHON_BIN" -c 'from nnunetv2.training.topn_observer import config_from_env; print("TOPN_CONFIG", config_from_env())'
 fi
 # 通过带 __main__ 保护的入口执行原生 CLI，避免多进程 spawn 重复执行父进程入口。
-run_cli() { "$PYTHON_BIN" -u research/native_cli.py "$@"; }
+# 精确打印实际执行的参数数组，不重新解析命令。
+run_logged() {
+  printf '[COMMAND]'; printf ' %q' "$@"; printf '\n'
+  "$@"
+}
+run_cli() { run_logged "$PYTHON_BIN" -u research/native_cli.py "$@"; }
+record_launch() {
+  local local_file="$1"; shift
+  local name
+  local -a values=()
+  for name in "${LAUNCH_KEYS[@]}"; do
+    if [[ "$DATASET_KIND" != synapse && "$name" == TOPN_* && "$name" != TOPN_ENABLED ]]; then continue; fi
+    values+=("$name=${!name-}")
+  done
+  "$PYTHON_BIN" research/launch_metadata.py "$JOB_LAUNCH_FILE" "$local_file" "${values[@]}" -- "$@"
+}
 # 验证实际导入的是本工作树，避免使用 pip 安装的另一个版本。
 "$PYTHON_BIN" -c 'import nnunetv2, pathlib; assert pathlib.Path(nnunetv2.__file__).resolve().parent == pathlib.Path.cwd()/"nnunetv2", nnunetv2.__file__'
 # 独立的纯标准库预检：确保固定划分覆盖原生训练案例、测试病例不参与训练；不代表实际文件内容或患者级审计已通过。
@@ -245,16 +287,18 @@ case "$ACTION" in
     # 若目标原生目录还不存在，ColonDB 直接读取 EMCAD 的固定划分；Synapse 必须有真实 NIfTI 病例 manifest。
     if [[ ! -d "$nnUNet_raw/$NATIVE_DATASET" ]]; then
       if [[ "$DATASET_KIND" == colondb ]]; then
-        "$PYTHON_BIN" research/stage_native.py "$NATIVE_DATASET" colondb "$COLONDB_SOURCE"
+        run_logged "$PYTHON_BIN" research/stage_native.py "$NATIVE_DATASET" colondb "$COLONDB_SOURCE"
       else
         test -s "$SYNAPSE_MANIFEST" || { echo "缺少 18/12 原生 NIfTI manifest: $SYNAPSE_MANIFEST" >&2; exit 2; }
-        "$PYTHON_BIN" research/stage_native.py "$NATIVE_DATASET" synapse "$SYNAPSE_MANIFEST"
+        run_logged "$PYTHON_BIN" research/stage_native.py "$NATIVE_DATASET" synapse "$SYNAPSE_MANIFEST"
       fi
     fi
     # Synapse 调用原生五折算法，ColonDB 检查已有划分；官方规划使用 imagesTr 全体（含内部验证）。
     preflight prepare
     ID="${NATIVE_DATASET:7:3}"
-    run_cli nnunetv2.experiment_planning.plan_and_preprocess_entrypoints plan_and_preprocess_entry -d "$((10#$ID))" -c "$CONFIG" -np "$WORKERS" --verify_dataset_integrity
+    plan_args=(nnunetv2.experiment_planning.plan_and_preprocess_entrypoints plan_and_preprocess_entry -d "$((10#$ID))" -c "$CONFIG" -np "$WORKERS" --verify_dataset_integrity)
+    record_launch "" "$PYTHON_BIN" -u research/native_cli.py "${plan_args[@]}"
+    run_cli "${plan_args[@]}"
     ;;
   train)
     preflight train
@@ -268,6 +312,7 @@ case "$ACTION" in
           args+=(-pretrained_weights "$PRETRAINED_WEIGHT")
         fi
         export PRETRAINED_WEIGHT
+        export JOB_LOG_FILE JOB_PID_FILE JOB_EXIT_FILE JOB_LAUNCH_FILE
         RUN_DIR="$(reserve_run)"
         ;;
       resume|validate)
@@ -297,7 +342,15 @@ case "$ACTION" in
     # 监督进程已经把 stdout/stderr 重定向到项目 logs/，不重复创建一份训练日志。
     if [[ "$QUEUE_SYNC" == 1 ]]; then printf '%s\n' "$RUN_DIR" > "$QUEUE_RECEIPT_DIR/run_dir.path"; fi
     echo "RUN_DIR=$RUN_DIR LOG_FILE=$JOB_LOG_FILE SEED=${SEED:-unset}"
-    run_cli nnunetv2.run.run_training run_training_entry "$NATIVE_DATASET" "$CONFIG" "$FOLD" -tr "$TRAINER" -p "$PLANS" "${args[@]}"
+    # 每次 train/resume/validate 独立记录，避免覆盖初次配置或前次记录。
+    JOB_RECORD_DIR="$RUN_DIR/launch_records/$(basename "${JOB_LOG_FILE%.log}")"
+    mkdir -p "$JOB_RECORD_DIR"
+    train_args=(nnunetv2.run.run_training run_training_entry "$NATIVE_DATASET" "$CONFIG" "$FOLD" -tr "$TRAINER" -p "$PLANS" "${args[@]}")
+    printf '[TRAINING CONFIG] %s\n' "$RUN_DIR/config.json"
+    cat "$RUN_DIR/config.json"
+    printf '\n'
+    record_launch "$JOB_RECORD_DIR/launch.json" "$PYTHON_BIN" -u research/native_cli.py "${train_args[@]}"
+    run_cli "${train_args[@]}"
     ;;
   test)
     preflight train
@@ -323,14 +376,24 @@ case "$ACTION" in
     if [[ "$DISABLE_TTA" == 1 ]]; then args+=(--disable_tta); fi
     if [[ "$SAVE_PROBABILITY" == 1 ]]; then args+=(--save_probabilities); fi
     if [[ "$QUEUE_SYNC" == 1 ]]; then printf '%s\n' "$out" > "$QUEUE_RECEIPT_DIR/test_output.path"; fi
-    echo "CHECKPOINT=$model/fold_$FOLD/$CHECKPOINT_NAME OUTPUT=$out"
-    run_cli nnunetv2.inference.predict_from_raw_data predict_entry_point_modelfolder -i "$nnUNet_raw/$NATIVE_DATASET/imagesTs" -o "$out/predictions" -m "$model" -f "$FOLD" -chk "$CHECKPOINT_NAME" -npp "$WORKERS" -nps "$WORKERS" "${args[@]}" 2>&1 | tee "$out/test.log"
-    # 独立评价读取预先固定的原生测试标签，不修改原生预测，也不参与训练或权重选择。
+    SELECTED_CHECKPOINT="$model/fold_$FOLD/$CHECKPOINT_NAME"
+    TEST_OUTPUT="$out"
+    JOB_RECORD_DIR="$out"
+    echo "CHECKPOINT=$SELECTED_CHECKPOINT OUTPUT=$out"
     [[ "$EVALUATE" =~ ^[01]$ && "$SAVE_PNG" =~ ^[01]$ ]] || exit 2
+    predict_args=(nnunetv2.inference.predict_from_raw_data predict_entry_point_modelfolder -i "$nnUNet_raw/$NATIVE_DATASET/imagesTs" -o "$out/predictions" -m "$model" -f "$FOLD" -chk "$CHECKPOINT_NAME" -npp "$WORKERS" -nps "$WORKERS" "${args[@]}")
+    evaluation_command=()
+    evaluation_record=()
     if [[ "$EVALUATE" == 1 ]]; then
       eval_args=()
       if [[ "$SAVE_PNG" == 1 ]]; then eval_args+=(--save-png); fi
-      "$PYTHON_BIN" research/evaluate_native.py "$nnUNet_raw/$NATIVE_DATASET" "$out/predictions" "$out/evaluation" "$DATASET_KIND" "${eval_args[@]}" 2>&1 | tee "$out/evaluation.log"
+      evaluation_command=("$PYTHON_BIN" research/evaluate_native.py "$nnUNet_raw/$NATIVE_DATASET" "$out/predictions" "$out/evaluation" "$DATASET_KIND" "${eval_args[@]}")
+      evaluation_record=(--research-evaluation-command "${evaluation_command[@]}")
+    fi
+    record_launch "$out/launch.json" "$PYTHON_BIN" -u research/native_cli.py "${predict_args[@]}" "${evaluation_record[@]}"
+    run_cli "${predict_args[@]}" 2>&1 | tee "$out/test.log"
+    if [[ "$EVALUATE" == 1 ]]; then
+      run_logged "${evaluation_command[@]}" 2>&1 | tee "$out/evaluation.log"
     fi
     ;;
   *) exit 2;;
