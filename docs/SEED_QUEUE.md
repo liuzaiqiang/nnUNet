@@ -42,7 +42,7 @@ research/native_cli.py 在原生训练入口前调用 research_seed.apply_seed�
 
 ## 日志和权重
 
-训练目录增加 fold_0/seed_2222/时间戳_随机后缀/，并在 config.json 记录实际 seed 与划分 seed；单次 logs 文件名含 fold 和 seed。队列独立目录 logs/seed_queue_synapse_fold0_时间戳_随机后缀/，包含 queue.log、queue.pid、queue.exitcode、seeds.txt、results.tsv 及各次运行 run_0001_seed_2222 等目录下的 train/test receipts。results.tsv 保存运行序号 run_index、训练/测试真实状态、RUN_DIR、训练日志、测试日志及测试输出目录。测试指标在各输出 evaluation/summary.json，未自动汇总平均值；科研统计应包含所有预定 seed 并报告失败，不按外部指标挑最优。
+训练目录增加 fold_0/seed_2222/时间戳_随机后缀/，并在 config.json 记录实际 seed 与划分 seed；单次 logs 文件名含 fold 和 seed。队列独立目录 logs/seed_queue_synapse_fold0_时间戳_随机后缀/，包含 queue.log、queue.pid、queue.exitcode、seeds.txt、results.tsv 及各次运行 seed_2222_20261204090000 等秒级时间戳目录下的 train/test receipts。results.tsv 保存运行序号 run_index、开始时间戳 run_timestamp、训练/测试真实状态、RUN_DIR、训练日志、测试日志及测试输出目录。测试指标在各输出 evaluation/summary.json，未自动汇总平均值；科研统计应包含所有预定 seed 并报告失败，不按外部指标挑最优。
 
 队列 wait 训练阶段真实退出，再验证 checkpoint_final.safetensors 存在（防止原生优雅中断仅有 latest 却被误判完成）；若启用测试，wait 测试及评价结束再开始下一个 seed。默认错误立即停，继续模式不隐瞒失败。正常完成 queue.exitcode=0；后台提交返回0不等于训练完成。用 tail -f 查看 queue.log；同时核对单次日志。向 queue.pid 指向且已核实身份的监督进程发送 TERM，会尝试终止当前独立阶段进程组并停止后续 seed。TERM 不是原生保证保存 checkpoint 的优雅训练退出信号，不保证保存最近 epoch；SIGKILL、宕机或第三方脱离进程组不保证退出码/完整清理。不要并行启动多个占用同一 GPU 或共享预处理写入的队列；本队列保证自身正常阶段串行，不是跨服务器 GPU 调度器。
 
@@ -57,4 +57,4 @@ research/native_cli.py 在原生训练入口前调用 research_seed.apply_seed�
 
 ## 相同种子重复运行
 
-允许 `ALLOW_FORMAL_TRAIN=1 bash sh/run_seed_queue.sh synapse 2222 2222 3407 2222`，按输入顺序执行四次独立新训练，不去重。队列回执目录分别为 run_0001_seed_2222、run_0002_seed_2222、run_0003_seed_3407、run_0004_seed_2222。results.tsv 新增末列 run_index，seeds.txt 保留重复值和原顺序。训练权重仍位于原 seed 层级内的独立时间戳_随机后缀目录，原日志随机后缀保证隔离；不复用已有权重。相同 seed 的重复运行可用于检查复现稳定性，不等同于不同 seed 的统计实验。GPU互斥、失败策略、TopN、训练参数不变。
+允许 `ALLOW_FORMAL_TRAIN=1 bash sh/run_seed_queue.sh synapse 2222 2222 3407 2222`，按输入顺序执行四次独立新训练，不去重。队列在每次实际开始时获取 date +%Y%m%d%H%M%S，例如 seed_2222_20261204090000、seed_2222_20261204150000、seed_3407_20261204210000、seed_2222_20261205030000（示例时间）。不再使用运行序号命名目录。仅当同秒目录已存在时等待下一秒。results.tsv 保留 run_index 供追踪顺序，并记录 run_timestamp；seeds.txt 保留重复值和原顺序。训练权重仍位于原 seed 层级内的独立时间戳_随机后缀目录，原日志随机后缀保证隔离；不复用已有权重。相同 seed 的重复运行可用于检查复现稳定性，不等同于不同 seed 的统计实验。GPU互斥、失败策略、TopN、训练参数不变。

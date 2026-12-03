@@ -78,4 +78,4 @@ CONDA_BASE=/home/lzq/lzqEnvs/miniconda3 CONDA_ENV_PREFIX=nnunet bash sh/install_
 
 单次 train/test 与多种子队列默认 nohup，父入口先忽略 HUP，Conda 探测及激活在后台执行。启动返回仅表示提交成功；实际状态看退出码文件。同项目本机同训练 GPU 标识的队列互斥，重复提交退出7，阶段退出后仍有同组活跃子进程时停止整队列（6）。详见 SEED_QUEUE.md。
 
-队列允许重复 seed，例如 `ALLOW_FORMAL_TRAIN=1 bash sh/run_seed_queue.sh synapse 2222 2222 3407 2222`；每个位置均启动独立新训练，按 run_index 区分回执，权重及日志不会复用前次目录。
+队列允许重复 seed，例如 `ALLOW_FORMAL_TRAIN=1 bash sh/run_seed_queue.sh synapse 2222 2222 3407 2222`；每个位置均启动独立新训练，按每次实际开始的秒级时间戳区分回执（seed_2222_YYYYMMDDHHMMSS），权重及日志不会复用前次目录。

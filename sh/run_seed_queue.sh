@@ -104,7 +104,7 @@ if ! flock -n 9; then
 fi
 printf '[QUEUE LOCK] host=%s gpu=%s\n' "$QUEUE_HOST" "$QUEUE_GPU"
 printf '[QUEUE START] dataset=%s fold=%s seeds=%s test=%s purpose=%s\n' "$DATASET_KEY" "$FOLD" "$*" "$QUEUE_TEST" "${RUN_PURPOSE:-}"
-printf 'seed\ttrain_status\ttest_status\trun_dir\ttrain_log\ttest_log\ttest_output\trun_index\n' > "$QUEUE_DIR/results.tsv"
+printf 'seed\ttrain_status\ttest_status\trun_dir\ttrain_log\ttest_log\ttest_output\trun_index\trun_timestamp\n' > "$QUEUE_DIR/results.tsv"
 # 记录不可变的种子顺序；单次 config.json 仍是训练超参数和划分的权威记录。
 printf '%s\n' "$@" > "$QUEUE_DIR/seeds.txt"
 read_receipt() {
@@ -152,15 +152,21 @@ RUN_INDEX=0
 for seed in "$@"; do
   RUN_INDEX=$((RUN_INDEX + 1))
   export SEED="$seed"
-  # 序号区分每一次运行；即使 seed 相同，也不会复用上一任务的回执目录或日志。
-  printf -v RUN_TAG 'run_%04d_seed_%s' "$RUN_INDEX" "$SEED"
-  SEED_DIR="$QUEUE_DIR/$RUN_TAG"
+  # 每次实际开始时获取秒级时间戳，与 EMCAD 的命名风格一致；相同 seed 也分别创建目录。
+  RUN_TIMESTAMP="$(date +%Y%m%d%H%M%S)"
+  SEED_DIR="$QUEUE_DIR/seed_${SEED}_${RUN_TIMESTAMP}"
+  # 仅在异常快速失败等导致同秒目录已存在时，等到下一个时间戳；正常训练无需等待。
+  while [[ -e "$SEED_DIR" ]]; do
+    sleep 1
+    RUN_TIMESTAMP="$(date +%Y%m%d%H%M%S)"
+    SEED_DIR="$QUEUE_DIR/seed_${SEED}_${RUN_TIMESTAMP}"
+  done
   mkdir "$SEED_DIR"
   train_status=0
   test_status=SKIPPED
   run_dir=""
   test_output=""
-  echo "[QUEUE] start run_index=$RUN_INDEX seed=$SEED $(date -Is)"
+  echo "[QUEUE] start run_index=$RUN_INDEX seed=$SEED timestamp=$RUN_TIMESTAMP $(date -Is)"
   if run_stage train "$SEED_DIR/train"; then
     run_dir="$(read_receipt "$SEED_DIR/train/run_dir.path")"
     # 原生 graceful exit 有可能返回0但只留下 latest；必须存在 final 才认定完整训练结束。
@@ -188,7 +194,7 @@ for seed in "$@"; do
   fi
   train_log="$(read_receipt "$SEED_DIR/train/job.log.path")"
   test_log="$(read_receipt "$SEED_DIR/test/job.log.path")"
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$SEED" "$train_status" "$test_status" "$run_dir" "$train_log" "$test_log" "$test_output" "$RUN_INDEX" >> "$QUEUE_DIR/results.tsv"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$SEED" "$train_status" "$test_status" "$run_dir" "$train_log" "$test_log" "$test_output" "$RUN_INDEX" "$RUN_TIMESTAMP" >> "$QUEUE_DIR/results.tsv"
   echo "[QUEUE] run_index=$RUN_INDEX seed=$SEED train=$train_status test=$test_status run_dir=$run_dir"
   if [[ "$train_status" != 0 || ( "$test_status" != 0 && "$test_status" != SKIPPED ) ]]; then
     FAILED=1
