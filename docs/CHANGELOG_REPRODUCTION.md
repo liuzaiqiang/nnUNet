@@ -21,3 +21,5 @@
 13. 只读审计 EMCAD 的 trainer.py、utils/synapse_candidate_selection.py、test_topn_port.py 和 Synapse launcher，新增 nnunetv2/training/topn_observer.py、原生 epoch-end opt-in 观察钩子及单元测试。内部验证 pseudo Dice 排名，独立子进程评估外部全病例，保存真实 .pth（仅推理）及动态前 N、CSV/JSONL/manifest、报告和回滚归档；原生 safetensors 保存规则不变。七个 TopN 相关开关集中到公共 shell，训练 config 保存观察配置；六个实验入口自动加载指定 Conda，安装入口支持自定义环境路径/名称；同 RUN_DIR 写任务加锁。
 
 14. 按补充要求将 TopN 限定为 Synapse 专属：Shell 其他数据集强制关闭；Trainer 在读取 TopN 配置前核对数据集名称及标签；观察器二次校验；非 Synapse config 不写 TopN 字段，测试不接受 TopN 候选路径。移除 ColonDB TopN 支持，不扩展 ACDC 或其他数据集。保留其他数据集原生 checkpoint、Conda、后台及既有数据适配。
+
+15. 只读学习 EMCAD sh/run_seed_queue.sh、单次 Synapse train/test 入口及 lib/experiment_paths.py，增加同一模型多种子串行后台队列（默认训练，可选逐 seed 测试）。新增 SEED 实际初始化及增强器 NumPy worker seed 列表、权重目录 seed 层级、日志与 config 记录，原生划分不变。公共入口新增队列私有同步/receipt 模式，单次仍后台。支持仅已有 Synapse/ColonDB，TopN 仍仅 Synapse。新增 SEED_QUEUE.md。真实 GPU 未运行。

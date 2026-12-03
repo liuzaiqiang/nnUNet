@@ -850,17 +850,19 @@ class nnUNetTrainer(object):
                                   probabilistic_oversampling=self.probabilistic_oversampling)
 
         allowed_num_processes = get_allowed_n_proc_DA()
+        from nnunetv2.utilities.research_seed import augmentation_seeds
         if allowed_num_processes == 0:
             mt_gen_train = SingleThreadedAugmenter(dl_tr, None)
             mt_gen_val = SingleThreadedAugmenter(dl_val, None)
         else:
             mt_gen_train = NonDetMultiThreadedAugmenter(data_loader=dl_tr, transform=None,
                                                         num_processes=allowed_num_processes,
-                                                        num_cached=max(6, allowed_num_processes // 2), seeds=None,
+                                                        num_cached=max(6, allowed_num_processes // 2), seeds=augmentation_seeds(allowed_num_processes),
                                                         pin_memory=self.device.type == 'cuda', wait_time=0.002)
             mt_gen_val = NonDetMultiThreadedAugmenter(data_loader=dl_val,
                                                       transform=None, num_processes=max(1, allowed_num_processes // 2),
-                                                      num_cached=max(3, allowed_num_processes // 4), seeds=None,
+                                                      num_cached=max(3, allowed_num_processes // 4),
+                                                      seeds=augmentation_seeds(max(1, allowed_num_processes // 2), validation=True),
                                                       pin_memory=self.device.type == 'cuda',
                                                       wait_time=0.002)
         # # let's get this party started

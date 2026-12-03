@@ -112,6 +112,23 @@ SAVE_PROBABILITY="${SAVE_PROBABILITY:-0}"
 # MODE=validate 或 resume 复用原先的 RUN_DIR；新建训练默认 train。
 # 参数详解：训练入口的运行模式，train 创建独立实验，resume 继续已有训练，validate 使用内部验证集评估选定权重。后两者必须指定 RUN_DIR；它们不创建新的训练参数目录，也不会自动采用其他目录的权重。外部测试由 test 入口单独执行。
 MODE="${MODE:-train}"
+# 新训练默认使用 2222，队列逐个覆盖；恢复或测试未指定时读取原实验 config。实验 seed 不改变原作者五折 seed=12345。
+if [[ "$ACTION" == train && "$MODE" == train ]]; then
+  export SEED="${SEED:-2222}"
+else
+  export SEED="${SEED:-}"
+fi
+if [[ -n "$SEED" ]]; then
+  [[ "$SEED" =~ ^(0|[1-9][0-9]{0,9})$ ]] && (( SEED <= 4294967295 )) || { echo 'invalid SEED (0..4294967295)' >&2; exit 2; }
+  export PYTHONHASHSEED="$SEED"
+fi
+# 队列专用内部同步开关：公开脚本仍默认 nohup；队列自身已后台运行，内部 exec 同一个 worker 让 wait 获得真实退出码。
+QUEUE_SYNC="${NNUNET_QUEUE_SYNC:-0}"
+[[ "$QUEUE_SYNC" =~ ^[01]$ ]] || exit 2
+if [[ "$QUEUE_SYNC" == 1 ]]; then
+  : "${QUEUE_RECEIPT_DIR:?queue requires private receipt directory}"
+  test -d "$QUEUE_RECEIPT_DIR"
+fi
 # 防止尚未验收的入口误启动长训练，正式运行需显式确认；不代表已通过冒烟测试。
 # 参数详解：保护开关默认 0，避免未验收时误启动千轮长训练。只有完成真实数据、模型、GPU 验证且明确授权后设置为 1。该开关只是运行许可，不是通过科研验收的证明；恢复训练同样要求许可，数据准备和测试不受该训练保护开关限制。
 ALLOW_FORMAL_TRAIN="${ALLOW_FORMAL_TRAIN:-0}"
@@ -176,10 +193,17 @@ if [[ "$BACKGROUND_WORKER" == 0 ]]; then
   fi
   command -v nohup >/dev/null
   mkdir -p "$PROJECT_DIR/logs"
-  JOB_LOG_FILE="$(mktemp "$PROJECT_DIR/logs/${NATIVE_DATASET}_${JOB_MODE}_fold${FOLD}_$(date +%Y%m%d%H%M%S)_XXXXXXXX.log")"
+  JOB_LOG_FILE="$(mktemp "$PROJECT_DIR/logs/${NATIVE_DATASET}_${JOB_MODE}_fold${FOLD}_seed${SEED:-stored}_$(date +%Y%m%d%H%M%S)_XXXXXXXX.log")"
   JOB_PID_FILE="${JOB_LOG_FILE%.log}.pid"
   JOB_EXIT_FILE="${JOB_LOG_FILE%.log}.exitcode"
   # stdin 使用 /dev/null，stdout/stderr 直接进入日志；nohup 忽略终端挂断信号，退出 Xshell 不会因 SIGHUP 结束任务。
+  if [[ "$QUEUE_SYNC" == 1 ]]; then
+    printf '%s\n' "$JOB_LOG_FILE" > "$QUEUE_RECEIPT_DIR/job.log.path"
+    printf '%s\n' "$JOB_EXIT_FILE" > "$QUEUE_RECEIPT_DIR/job.exit.path"
+    printf '%s\n' "$$" > "$JOB_PID_FILE"
+    # exec replaces the launcher with its actual worker. The queue can wait for the true child, no log scraping/PID polling.
+    exec bash "$PROJECT_DIR/sh/nnunet_common.sh" --nnunet-background-worker "$JOB_LOG_FILE" "$DATASET_KIND" "$ACTION" </dev/null >>"$JOB_LOG_FILE" 2>&1
+  fi
   nohup bash "$PROJECT_DIR/sh/nnunet_common.sh" --nnunet-background-worker "$JOB_LOG_FILE" "$DATASET_KIND" "$ACTION" </dev/null >>"$JOB_LOG_FILE" 2>&1 &
   JOB_PID=$!
   printf '%s\n' "$JOB_PID" > "$JOB_PID_FILE"
@@ -247,6 +271,11 @@ case "$ACTION" in
         export RUN_DIR
         [[ -z "$PRETRAINED_WEIGHT" ]] || { echo 'resume/validate 不接受预训练权重' >&2; exit 2; }
         preflight verify
+        if [[ -z "$SEED" ]]; then
+          SEED="$("$PYTHON_BIN" -c 'import json,sys; s=json.load(open(sys.argv[1])).get("seed"); print("" if s is None else s)' "$RUN_DIR/config.json")"
+          export SEED
+          if [[ -n "$SEED" ]]; then export PYTHONHASHSEED="$SEED"; fi
+        fi
         test -d "$RUN_DIR/$NATIVE_DATASET/${TRAINER}__${PLANS}__${CONFIG}/fold_$FOLD"
         if [[ "$MODE" == resume ]]; then
           [[ "$ALLOW_FORMAL_TRAIN" == 1 ]] || exit 2
@@ -262,7 +291,8 @@ case "$ACTION" in
     flock -n 8 || { echo 'RUN_DIR 正被另一训练任务使用' >&2; exit 2; }
     export nnUNet_results="$RUN_DIR"
     # 监督进程已经把 stdout/stderr 重定向到项目 logs/，不重复创建一份训练日志。
-    echo "RUN_DIR=$RUN_DIR LOG_FILE=$JOB_LOG_FILE"
+    if [[ "$QUEUE_SYNC" == 1 ]]; then printf '%s\n' "$RUN_DIR" > "$QUEUE_RECEIPT_DIR/run_dir.path"; fi
+    echo "RUN_DIR=$RUN_DIR LOG_FILE=$JOB_LOG_FILE SEED=${SEED:-unset}"
     run_cli nnunetv2.run.run_training run_training_entry "$NATIVE_DATASET" "$CONFIG" "$FOLD" -tr "$TRAINER" -p "$PLANS" "${args[@]}"
     ;;
   test)
@@ -288,6 +318,7 @@ case "$ACTION" in
     [[ "$DISABLE_TTA" =~ ^[01]$ && "$SAVE_PROBABILITY" =~ ^[01]$ ]] || exit 2
     if [[ "$DISABLE_TTA" == 1 ]]; then args+=(--disable_tta); fi
     if [[ "$SAVE_PROBABILITY" == 1 ]]; then args+=(--save_probabilities); fi
+    if [[ "$QUEUE_SYNC" == 1 ]]; then printf '%s\n' "$out" > "$QUEUE_RECEIPT_DIR/test_output.path"; fi
     echo "CHECKPOINT=$model/fold_$FOLD/$CHECKPOINT_NAME OUTPUT=$out"
     run_cli nnunetv2.inference.predict_from_raw_data predict_entry_point_modelfolder -i "$nnUNet_raw/$NATIVE_DATASET/imagesTs" -o "$out/predictions" -m "$model" -f "$FOLD" -chk "$CHECKPOINT_NAME" -npp "$WORKERS" -nps "$WORKERS" "${args[@]}" 2>&1 | tee "$out/test.log"
     # 独立评价读取预先固定的原生测试标签，不修改原生预测，也不参与训练或权重选择。

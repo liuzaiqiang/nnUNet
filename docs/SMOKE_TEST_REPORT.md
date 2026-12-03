@@ -58,3 +58,10 @@
 ## Synapse 专属 TopN 范围回归检查
 
 本轮重新检查 Shell、Trainer、观察器、预检配置和运行文档。将修改后的名称及标签判定函数重建在隔离容器，实际执行 9 个正负例通过（包括 Synapse、ColonDB、ACDC、BTCV、ISIC、BUSI、伪造名称和错误标签）。对 Shell 范围分支执行 8 个组合测试通过：仅 Synapse train/resume 可启用，Synapse validate/test/prepare 和其他数据集均强制禁用，即使环境中预设 TOPN_ENABLED=1。以上为提取逻辑测试及远程源码静态核对；整项目和真实 GPU 端到端未运行。未修改其他数据集的训练流程，也未删除服务器既有训练产物。
+
+## 多种子串行队列本轮验证
+
+- 容器逐字重建新队列 sh/run_seed_queue.sh，git hash-object 与远程候选 blob 34b517f54c8c65a63cda72b3e1fc7d244da8f460 一致；bash -n PASS。
+- 使用模拟单次训练/测试入口和真实 nohup/setsid/wait/receipt，三个 seed（0、2222、3407）train/test 严格串行及 RUN_DIR 对应、评价 summary 检查 PASS；模拟失败17默认停止、CONTINUE_ON_ERROR=1 继续且总退出1、成功退出但缺 final 拒绝（4）、重复/非法 seed 和 ACDC 拒绝 PASS。此为队列与模拟入口测试，不是实际 common worker 或 GPU 端到端测试。
+- 逐字重建 research_seed.py，blob aadd0e6e3c5e5bed0f93289366bc510a7863f65d，py_compile PASS。实际 CPU Python/NumPy/PyTorch Conv2d 初始权重相同 seed 相同、不同 seed 不同，训练/验证增强器派生列表稳定且分离，边界检查 PASS。实际 CUDA 和增强多进程随机性未验收。
+- 修改后的公共 Shell、原生 CLI、Trainer、preflight 接线静态核对，完整项目/真实 Conda/GPU/数据/训练和预测仍 NOT RUN/BLOCKED。未启动正式训练。

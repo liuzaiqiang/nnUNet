@@ -103,17 +103,10 @@ def main():
         print(f"原生 plans: patch={patch}, batch={batch}; 结构预检通过，尚未证明内容或 GPU 正确")
         return
     # 只使用本分支固定的原生默认 Trainer 的实质参数，避免把用户未生效的 shell 变量写进路径。
+    from nnunetv2.utilities.research_seed import parse_seed
+    raw_seed = os.environ.get("SEED", "")
+    seed = parse_seed(raw_seed) if raw_seed else None
     root = Path(os.environ.get("OUTPUT_ROOT", "model_pth")).resolve()
-    weight = os.environ.get("PRETRAINED_WEIGHT", "")
-    weight_hash = None
-    if weight:
-        with open(weight, "rb") as stream:
-            weight_hash = hashlib.file_digest(stream, "sha256").hexdigest()
-    run_base = (root / args.dataset / "trainer_nnUNetTrainer" / "config_2d"
-                / ("patch_" + "x".join(map(str, patch))) / f"batch_{batch}"
-                / "epochs_1000" / "optimizer_SGD" / "lr_0.01"
-                / ("pretrain_" + (weight_hash[:12] if weight_hash else "none"))
-                / f"fold_{fold}")
     if args.action == "verify":
         run = Path(os.environ["RUN_DIR"]).resolve()
         meta = read_json(run / "config.json")
@@ -126,14 +119,27 @@ def main():
             "train": tr, "val": va, "test": sorted(test),
         }
         require(all(meta.get(k) == v for k, v in expected_meta.items()), "RUN_DIR 的数据、fold 或 Plans 与当前实验不一致")
+        if seed is not None:
+            require(meta.get("seed") == seed, "RUN_DIR seed does not match requested SEED")
         print("RUN_DIR metadata verified:", run)
         return
+    weight = os.environ.get("PRETRAINED_WEIGHT", "")
+    weight_hash = None
+    if weight:
+        with open(weight, "rb") as stream:
+            weight_hash = hashlib.file_digest(stream, "sha256").hexdigest()
+    run_base = (root / args.dataset / "trainer_nnUNetTrainer" / "config_2d"
+                / ("patch_" + "x".join(map(str, patch))) / f"batch_{batch}"
+                / "epochs_1000" / "optimizer_SGD" / "lr_0.01"
+                / ("pretrain_" + (weight_hash[:12] if weight_hash else "none"))
+                / f"fold_{fold}" / (f"seed_{seed}" if seed is not None else "seed_unset"))
+    require(seed is not None, "new research training requires SEED")
     run_base.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix=datetime.now().strftime("%Y%m%d%H%M%S_"), dir=run_base))
     metadata = {"dataset": args.dataset, "kind": args.kind, "configuration": "2d", "patch_size": patch,
                 "batch_size": batch, "epochs": 1000, "initial_lr": 0.01, "fold": fold,
                 "trainer": "nnUNetTrainer", "optimizer": "SGD", "weight_decay": 3e-5,
-                "momentum": 0.99, "split_seed": 12345 if args.kind == "synapse" else None,
+                "momentum": 0.99, "seed": seed, "seed_policy": "python_numpy_torch_and_numpy_augmentation_worker_seeds_native_nondeterministic", "split_seed": 12345 if args.kind == "synapse" else None,
                 "split_sha256": hashlib.sha256(split_bytes).hexdigest(),
                 "plans_sha256": hashlib.sha256(plans_path.read_bytes()).hexdigest(),
                 "dataset_json_sha256": hashlib.sha256((raw / "dataset.json").read_bytes()).hexdigest(),
