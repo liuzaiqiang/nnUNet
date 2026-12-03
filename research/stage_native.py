@@ -12,6 +12,7 @@ from PIL import Image
 import numpy as np
 
 from preflight import LABELS, require
+from nnunetv2.utilities.load_diagnostics import load_notice
 
 EXT = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"}
 
@@ -28,13 +29,15 @@ def index_files(folder):
     return out
 
 def read_rgb(path):
-    with Image.open(path) as f:
-        return np.asarray(f.convert("RGB")).copy()
+    with load_notice("stage.image", path, once_key=str(path.parent)):
+        with Image.open(path) as f:
+            return np.asarray(f.convert("RGB")).copy()
 
 def read_mask(path):
-    with Image.open(path) as f:
-        # RGB mask 必须是每通道一致的灰度标签；彩色标注或有损灰度不静默猜测。
-        a = np.asarray(f).copy()
+    with load_notice("stage.label", path, once_key=str(path.parent)):
+        with Image.open(path) as f:
+            # RGB mask 必须是每通道一致的灰度标签；彩色标注或有损灰度不静默猜测。
+            a = np.asarray(f).copy()
     if a.ndim == 3:
         require(a.shape[-1] == 3 and np.all(a[...,0] == a[...,1]) and np.all(a[...,0] == a[...,2]), f"非灰度 mask: {path}")
         a = a[...,0]
@@ -79,7 +82,8 @@ def stage_colondb(source, target):
 def stage_synapse(source, target):
     # 用户显式提供完整病例 NIfTI manifest，不从已归一化 NPZ 或 H5 假造 HU/spacing。
     import SimpleITK as sitk
-    rows = json.loads(source.read_text(encoding="utf-8"))
+    with load_notice("stage.synapse_manifest", source):
+        rows = json.loads(source.read_text(encoding="utf-8"))
     require(isinstance(rows, list) and rows, "Synapse manifest 必须为非空病例数组")
     split_ids = {"train": [], "val": [], "test": []}
     seen_ids, seen_images = set(), {}
@@ -91,7 +95,10 @@ def stage_synapse(source, target):
         paths = [Path(row[k]).expanduser() for k in ("image", "mask")]
         paths = [(source.parent / p).resolve() if not p.is_absolute() else p.resolve() for p in paths]
         require(all(p.is_file() and p.name.endswith(".nii.gz") for p in paths), f"缺少原生 NIfTI: {key}")
-        i, g = [sitk.ReadImage(str(p)) for p in paths]
+        with load_notice("stage.image", paths[0], once_key=str(paths[0].parent)):
+            i = sitk.ReadImage(str(paths[0]))
+        with load_notice("stage.label", paths[1], once_key=str(paths[1].parent)):
+            g = sitk.ReadImage(str(paths[1]))
         require(i.GetDimension() == g.GetDimension() == 3 and i.GetNumberOfComponentsPerPixel() == g.GetNumberOfComponentsPerPixel() == 1, f"不是单通道 3D 病例: {key}")
         require(i.GetSize() == g.GetSize(), f"图像与标签尺寸不同: {key}")
         for name in ("GetSpacing", "GetOrigin", "GetDirection"):

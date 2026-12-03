@@ -264,6 +264,14 @@ run_logged() {
   "$@"
 }
 run_cli() { run_logged "$PYTHON_BIN" -u research/native_cli.py "$@"; }
+# 文件存在性检查失败必须有明确日志；成功读取由真正的 Python 加载位置记录。
+require_nonempty_file() {
+  local role="$1" path="$2"
+  if [[ ! -s "$path" || ! -f "$path" ]]; then
+    printf '[LOAD_FAILED] kind=%s stage=precheck source=%q reason=missing_or_empty_file\n' "$role" "$path" >&2
+    return 2
+  fi
+}
 record_launch() {
   local local_file="$1"; shift
   local name
@@ -289,7 +297,7 @@ case "$ACTION" in
       if [[ "$DATASET_KIND" == colondb ]]; then
         run_logged "$PYTHON_BIN" research/stage_native.py "$NATIVE_DATASET" colondb "$COLONDB_SOURCE"
       else
-        test -s "$SYNAPSE_MANIFEST" || { echo "缺少 18/12 原生 NIfTI manifest: $SYNAPSE_MANIFEST" >&2; exit 2; }
+        require_nonempty_file synapse_manifest "$SYNAPSE_MANIFEST"
         run_logged "$PYTHON_BIN" research/stage_native.py "$NATIVE_DATASET" synapse "$SYNAPSE_MANIFEST"
       fi
     fi
@@ -308,7 +316,7 @@ case "$ACTION" in
         [[ "$ALLOW_FORMAL_TRAIN" == 1 ]] || { echo '未完成验收：请先核对数据及冒烟测试；正式训练须设置 ALLOW_FORMAL_TRAIN=1' >&2; exit 2; }
         if [[ -n "$PRETRAINED_WEIGHT" ]]; then
           [[ "$PRETRAINED_WEIGHT" == /* ]] || PRETRAINED_WEIGHT="$PRETRAINED_DIR/$PRETRAINED_WEIGHT"
-          test -s "$PRETRAINED_WEIGHT"
+          require_nonempty_file pretrained_weights "$PRETRAINED_WEIGHT"
           args+=(-pretrained_weights "$PRETRAINED_WEIGHT")
         fi
         export PRETRAINED_WEIGHT
@@ -365,10 +373,13 @@ case "$ACTION" in
     else
       [[ "$CHECKPOINT_NAME" == checkpoint_best.safetensors || "$CHECKPOINT_NAME" == checkpoint_final.safetensors || "$CHECKPOINT_NAME" == checkpoint_best.pth || "$CHECKPOINT_NAME" == checkpoint_final.pth ]] || exit 2
     fi
-    test -s "$model/fold_$FOLD/$CHECKPOINT_NAME"
-    test -s "$model/plans.json"
-    test -s "$model/dataset.json"
-    test -d "$nnUNet_raw/$NATIVE_DATASET/imagesTs"
+    require_nonempty_file inference_checkpoint "$model/fold_$FOLD/$CHECKPOINT_NAME"
+    require_nonempty_file inference_plans "$model/plans.json"
+    require_nonempty_file inference_dataset_json "$model/dataset.json"
+    if [[ ! -d "$nnUNet_raw/$NATIVE_DATASET/imagesTs" ]]; then
+      printf '[LOAD_FAILED] kind=inference_input stage=precheck source=%q reason=missing_directory\n' "$nnUNet_raw/$NATIVE_DATASET/imagesTs" >&2
+      exit 2
+    fi
     mkdir -p "$RUN_DIR/test_results"
     out="$(mktemp -d "$RUN_DIR/test_results/predict_XXXXXXXX")"
     args=()

@@ -283,7 +283,7 @@ class nnUNetDataLoader(DataLoader):
                     bbox = [[i, j] for i, j in zip(bbox_lbs, bbox_ubs)]
 
                     # the segmentation(s) are read in the seg crop thread meanwhile (see _crop_segs_async)
-                    with load_notice("preprocessed.patch_read", f"{self._data.source_folder}/{i}",
+                    with load_notice("preprocessed.patch_read", f"{getattr(self._data, 'source_folder', '<dataset>')}/{i}",
                                      once_key=id(self), detail="image and label crop materialized"):
                         segs_cropped = _crop_segs_async(seg, seg_prev, bbox)
                         data_cropped = torch.from_numpy(_writeable(crop_and_pad_nd(data, bbox, 0))).float()

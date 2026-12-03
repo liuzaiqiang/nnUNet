@@ -1,4 +1,3 @@
-import os
 #    Copyright 2020 Division of Medical Image Computing, German Cancer Research Center (DKFZ), Heidelberg, Germany
 #
 #    Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,6 +12,7 @@ import os
 #    See the License for the specific language governing permissions and
 #    limitations under the License.
 import inspect
+import os
 import multiprocessing
 import shutil
 from time import sleep

@@ -1441,56 +1441,51 @@ class nnUNetTrainer(object):
         checkpoint_source = checkpoint if isinstance(checkpoint, str) else "<in-memory checkpoint>"
         with load_notice("training.checkpoint_restore", checkpoint_source,
                          detail="network and available training state restored"):
-            self._load_checkpoint_with_diagnostics(checkpoint)
+            if not self.was_initialized:
+                self.initialize()
+
+            if isinstance(checkpoint, str):
+                # either format; checkpoints of older nnU-Net versions are .pth files
+                checkpoint = load_checkpoint_file(checkpoint, map_location=self.device)
+            # if state dict comes from nn.DataParallel but we use non-parallel model here then the state dict keys do not
+            # match. Use heuristic to make it match
+            new_state_dict = {}
+            for k, value in checkpoint['network_weights'].items():
+                key = k
+                if key not in self.network.state_dict().keys() and key.startswith('module.'):
+                    key = key[7:]
+                new_state_dict[key] = value
+
+            self.my_init_kwargs = checkpoint['init_args']
+            self.current_epoch = checkpoint['current_epoch']
+            self.logger.load_checkpoint(checkpoint['logging'])
+            self._best_ema = checkpoint['_best_ema']
+            self.inference_allowed_mirroring_axes = checkpoint[
+                'inference_allowed_mirroring_axes'] if 'inference_allowed_mirroring_axes' in checkpoint.keys() else self.inference_allowed_mirroring_axes
+
+            # messing with state dict naming schemes. Facepalm.
+            if self.is_ddp:
+                if isinstance(self.network.module, OptimizedModule):
+                    self.network.module._orig_mod.load_state_dict(new_state_dict)
+                else:
+                    self.network.module.load_state_dict(new_state_dict)
+            else:
+                if isinstance(self.network, OptimizedModule):
+                    self.network._orig_mod.load_state_dict(new_state_dict)
+                else:
+                    self.network.load_state_dict(new_state_dict)
+            if 'optimizer_state' in checkpoint:
+                self._load_optimizer_state(checkpoint['optimizer_state'])
+                load_ok("training.optimizer_state", checkpoint_source, detail="optimizer state restored")
+            elif self.current_epoch < self.num_epochs:
+                # checkpoint_final has no optimizer state. Only matters if training continues from it
+                self.print_to_log_file(NO_OPTIMIZER_STATE_WARNING)
+            if self.grad_scaler is not None:
+                if checkpoint.get('grad_scaler_state') is not None:
+                    self.grad_scaler.load_state_dict(checkpoint['grad_scaler_state'])
+                    load_ok("training.grad_scaler_state", checkpoint_source, detail="AMP scaler state restored")
         load_ok("training.checkpoint_epoch", checkpoint_source,
                 detail=f"current_epoch={self.current_epoch}; optimizer/scaler availability follows native warnings")
-
-    def _load_checkpoint_with_diagnostics(self, checkpoint: Union[dict, str]) -> None:
-        if not self.was_initialized:
-            self.initialize()
-
-        if isinstance(checkpoint, str):
-            # either format; checkpoints of older nnU-Net versions are .pth files
-            checkpoint = load_checkpoint_file(checkpoint, map_location=self.device)
-        # if state dict comes from nn.DataParallel but we use non-parallel model here then the state dict keys do not
-        # match. Use heuristic to make it match
-        new_state_dict = {}
-        for k, value in checkpoint['network_weights'].items():
-            key = k
-            if key not in self.network.state_dict().keys() and key.startswith('module.'):
-                key = key[7:]
-            new_state_dict[key] = value
-
-        self.my_init_kwargs = checkpoint['init_args']
-        self.current_epoch = checkpoint['current_epoch']
-        self.logger.load_checkpoint(checkpoint['logging'])
-        self._best_ema = checkpoint['_best_ema']
-        self.inference_allowed_mirroring_axes = checkpoint[
-            'inference_allowed_mirroring_axes'] if 'inference_allowed_mirroring_axes' in checkpoint.keys() else self.inference_allowed_mirroring_axes
-
-        # messing with state dict naming schemes. Facepalm.
-        if self.is_ddp:
-            if isinstance(self.network.module, OptimizedModule):
-                self.network.module._orig_mod.load_state_dict(new_state_dict)
-            else:
-                self.network.module.load_state_dict(new_state_dict)
-        else:
-            if isinstance(self.network, OptimizedModule):
-                self.network._orig_mod.load_state_dict(new_state_dict)
-            else:
-                self.network.load_state_dict(new_state_dict)
-        if 'optimizer_state' in checkpoint:
-            self._load_optimizer_state(checkpoint['optimizer_state'])
-            from nnunetv2.utilities.load_diagnostics import load_ok
-            load_ok("training.optimizer_state", self.output_folder, detail="optimizer state restored")
-        elif self.current_epoch < self.num_epochs:
-            # checkpoint_final has no optimizer state. Only matters if training continues from it
-            self.print_to_log_file(NO_OPTIMIZER_STATE_WARNING)
-        if self.grad_scaler is not None:
-            if checkpoint.get('grad_scaler_state') is not None:
-                self.grad_scaler.load_state_dict(checkpoint['grad_scaler_state'])
-                from nnunetv2.utilities.load_diagnostics import load_ok
-                load_ok("training.grad_scaler_state", self.output_folder, detail="AMP scaler state restored")
 
     def _load_optimizer_state(self, optimizer_state: dict) -> None:
         """
