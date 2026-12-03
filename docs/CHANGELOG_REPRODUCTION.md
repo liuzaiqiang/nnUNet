@@ -11,3 +11,5 @@
 8. docs/NNUNET_MODEL_GUIDE.md：中文模型学习手册，覆盖原生框架、版本区别、原生训练及验证、指标与剩余风险。
 
 9. research/evaluate_native.py：独立指标、CSV/JSON、可选可视化和错误图；合成指标及 ColonDB 完美掩膜 CSV/JSON 测试 PASS，真实 3D/overlay 未测试。测试入口增加 EVALUATE/SAVE_PNG；原生预测不改变。
+
+10. sh/nnunet_common.sh：为六个公开实验入口统一 nohup 后台监督整个任务，包括数据准备、训练、恢复、验证、测试和预测后的独立评价/绘图；唯一日志、PID 文件、实际退出码，训练日志不重复落盘；保留原生模型、训练参数和正式训练保护。七个脚本 bash -n 通过；使用模拟 Python CLI 验证后台生命周期、SIGHUP 和错误传播，不代表实际模型/GPU 验收。

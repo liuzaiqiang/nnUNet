@@ -1,6 +1,26 @@
 #!/usr/bin/env bash
 # 本脚本由六个公开入口 source，保持 nnU-Net 原生 CLI；不修改网络、损失或训练策略。
 set -euo pipefail
+# 公共脚本被公开入口 source；后台任务则以内部参数重新执行本文件。使用独立 Bash 进程监督完整流程，避免只后台化 Python 而遗漏转换、评价及绘图。
+BACKGROUND_WORKER=0
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  [[ $# == 4 && "$1" == --nnunet-background-worker ]] || { echo '[ERROR] 请使用 sh/start_*.sh 启动' >&2; exit 2; }
+  BACKGROUND_WORKER=1
+  JOB_LOG_FILE="$2"
+  DATASET_KIND="$3"
+  ACTION="$4"
+  JOB_EXIT_FILE="${JOB_LOG_FILE%.log}.exitcode"
+  # EXIT trap 保存整个后台流程的真实退出码（包含预检、预处理、Python 和评价失败），不把 nohup 成功启动当成训练成功。
+  finish_background_job() {
+    local rc="$1"
+    printf '[END] %s exit_code=%s\n' "$(date -Is)" "$rc"
+    if ! printf '%s\n' "$rc" > "${JOB_EXIT_FILE}.tmp" || ! mv -f -- "${JOB_EXIT_FILE}.tmp" "$JOB_EXIT_FILE"; then
+      echo '[ERROR] 无法保存退出状态，请检查日志目录' >&2
+    fi
+  }
+  trap 'finish_background_job "$?"' EXIT
+  printf '[START] %s worker_pid=%s\n' "$(date -Is)" "$$"
+fi
 # PROJECT_DIR 根据脚本位置解析，因此从其他目录启动也不会错读相对路径。
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_DIR"
@@ -22,6 +42,8 @@ PYTHON_BIN="${PYTHON_BIN:-python}"
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 # 关闭用户 site-packages 避免旧 nnU-Net 抢占本分支的模块。
 export PYTHONNOUSERSITE=1
+# Python 日志即时写入文件，便于 tail -f 观察后台阶段及报错。
+export PYTHONUNBUFFERED=1
 # 2d 为本次拟采用的单模型配置；官方允许其他配置，但不同配置不得直接混为相同实验。
 CONFIG="${CONFIG:-2d}"
 # 默认 Trainer 使用原作者 1000 epoch、SGD、PolyLR、深监督；不以 EMCAD 的 AdamW/224 强制替换。
@@ -53,6 +75,36 @@ ALLOW_FORMAL_TRAIN="${ALLOW_FORMAL_TRAIN:-0}"
 [[ "$NATIVE_DATASET" =~ ^Dataset[0-9]{3}_[A-Za-z0-9_-]+$ ]] || { echo 'invalid NATIVE_DATASET' >&2; exit 2; }
 [[ "$WORKERS" =~ ^[1-9][0-9]*$ ]] || exit 2
 [[ "$CONFIG" == 2d ]] || { echo '本轮入口仅允许 2d；其他配置需要独立审计' >&2; exit 2; }
+# 长任务默认后台执行。父进程只完成轻量检查、创建独立日志及启动 worker；实际数据转换、模型训练和预测全部在 nohup 子进程内。
+# 每次运行均保留唯一日志、PID 和最终退出码。PID 是监督整个流程的 Bash 进程，而不是某个 Python 子进程或 GPU 编号。
+if [[ "$BACKGROUND_WORKER" == 0 ]]; then
+  case "$ACTION" in
+    prepare|test) JOB_MODE="$ACTION" ;;
+    train)
+      case "$MODE" in train|resume|validate) JOB_MODE="$MODE" ;; *) echo '[ERROR] MODE 必须为 train/resume/validate' >&2; exit 2;; esac
+      if [[ "$MODE" != validate && "$ALLOW_FORMAL_TRAIN" != 1 ]]; then
+        echo '[ERROR] 尚未授权正式训练/恢复：需要 ALLOW_FORMAL_TRAIN=1' >&2; exit 2
+      fi
+      ;;
+    *) echo '[ERROR] 未知 ACTION' >&2; exit 2;;
+  esac
+  if [[ "$ACTION" == test || ( "$ACTION" == train && "$MODE" != train ) ]]; then
+    : "${RUN_DIR:?请设置原训练 RUN_DIR}"
+    test -d "$RUN_DIR" || { echo "[ERROR] RUN_DIR 不存在: $RUN_DIR" >&2; exit 2; }
+  fi
+  command -v nohup >/dev/null
+  mkdir -p "$PROJECT_DIR/logs"
+  JOB_LOG_FILE="$(mktemp "$PROJECT_DIR/logs/${NATIVE_DATASET}_${JOB_MODE}_$(date +%Y%m%d%H%M%S)_XXXXXXXX.log")"
+  JOB_PID_FILE="${JOB_LOG_FILE%.log}.pid"
+  JOB_EXIT_FILE="${JOB_LOG_FILE%.log}.exitcode"
+  # stdin 使用 /dev/null，stdout/stderr 直接进入日志；nohup 忽略终端挂断信号，退出 Xshell 不会因 SIGHUP 结束任务。
+  nohup bash "$PROJECT_DIR/sh/nnunet_common.sh" --nnunet-background-worker "$JOB_LOG_FILE" "$DATASET_KIND" "$ACTION" </dev/null >>"$JOB_LOG_FILE" 2>&1 &
+  JOB_PID=$!
+  printf '%s\n' "$JOB_PID" > "$JOB_PID_FILE"
+  printf '[SUBMITTED] 后台任务已提交（不代表模型或预检已成功）\nPID=%s\nLOG_FILE=%s\nPID_FILE=%s\nEXIT_FILE=%s\n' "$JOB_PID" "$JOB_LOG_FILE" "$JOB_PID_FILE" "$JOB_EXIT_FILE"
+  printf '查看日志: tail -f %q\n' "$JOB_LOG_FILE"
+  exit 0
+fi
 # 不调用 PATH 上可能属于其他环境的 nnUNetv2_*，而是直接调用本分支注册的 Python 函数。
 run_cli() { "$PYTHON_BIN" -u -c "from $1 import $2; $2()" "${@:3}"; }
 # 验证实际导入的是本工作树，避免使用 pip 安装的另一个版本。
@@ -108,10 +160,9 @@ case "$ACTION" in
       *) echo 'MODE 必须为 train/resume/validate' >&2; exit 2;;
     esac
     export nnUNet_results="$RUN_DIR"
-    mkdir -p "$PROJECT_DIR/logs"
-    log="$(mktemp "$PROJECT_DIR/logs/${NATIVE_DATASET}_${MODE}_XXXXXXXX.log")"
-    echo "RUN_DIR=$RUN_DIR LOG_FILE=$log"
-    run_cli nnunetv2.run.run_training run_training_entry "$NATIVE_DATASET" "$CONFIG" "$FOLD" -tr "$TRAINER" -p "$PLANS" "${args[@]}" 2>&1 | tee "$log"
+    # 监督进程已经把 stdout/stderr 重定向到项目 logs/，不重复创建一份训练日志。
+    echo "RUN_DIR=$RUN_DIR LOG_FILE=$JOB_LOG_FILE"
+    run_cli nnunetv2.run.run_training run_training_entry "$NATIVE_DATASET" "$CONFIG" "$FOLD" -tr "$TRAINER" -p "$PLANS" "${args[@]}"
     ;;
   test)
     preflight train

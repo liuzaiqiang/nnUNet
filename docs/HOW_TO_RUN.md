@@ -32,7 +32,7 @@ RUN_DIR=/实际训练目录 NATIVE_DATASET=Dataset801_Synapse bash sh/start_test
 RUN_DIR=/实际训练目录 NATIVE_DATASET=Dataset802_ColonDB bash sh/start_test_colondb.sh
 ```
 
-RUN_DIR 来自训练入口输出；默认 checkpoint_best.safetensors，若原始权重确实为 .pth 则显式设置 CHECKPOINT_NAME。测试默认输出原生预测、日志与独立评价 CSV/JSON；设置 SAVE_PNG=1 才生成叠加图。模型输出位于 model_pth/数据集/config_2d/patch_真实尺寸/batch_真实批量/epochs_1000/lr_0.01/fold_0/时间随机后缀/原生数据集/Trainer__Plans__2d/fold_0。训练日志位于项目 logs/。验证和恢复使用原训练目录。未实现自动后台 PID、TopN、seed 队列。
+RUN_DIR 来自训练入口输出；默认 checkpoint_best.safetensors，若原始权重确实为 .pth 则显式设置 CHECKPOINT_NAME。测试默认输出原生预测、日志与独立评价 CSV/JSON；设置 SAVE_PNG=1 才生成叠加图。模型输出位于 model_pth/数据集/config_2d/patch_真实尺寸/batch_真实批量/epochs_1000/lr_0.01/fold_0/时间随机后缀/原生数据集/Trainer__Plans__2d/fold_0。训练日志位于项目 logs/。验证和恢复使用原训练目录。已实现默认 nohup 后台运行、独立 PID 文件及退出码记录；TopN 和 seed 队列尚未实现。
 
 ### 独立评价及图片
 测试入口默认 EVALUATE=1，输出 evaluation/per_case_class.csv 和 summary.json，SAVE_PNG=0（避免逐切片大量绘图）。需要图片时在独立环境安装参考 EMCAD 同版本依赖：python -m pip install segmentation-mask-overlay==0.3.4。测试可设置 SAVE_PNG=1，也可不重新推理，在已经生成的固定预测目录上执行：
@@ -42,3 +42,9 @@ python research/evaluate_native.py /实际/nnUNet_raw/Dataset801_Synapse /实际
 python research/evaluate_native.py /实际/nnUNet_raw/Dataset802_ColonDB /实际/predictions /新评价输出目录 colondb --save-png
 ```
 输出目录必须不存在。图片的颜色构造和 alpha 与参考 EMCAD 一致，但尚未对实际效果逐器官比较；CT 灰度归一化、朝向及真实数据映射需要人工验收。SAVE_PROBABILITY=1 使用原生预测导出，当前 evaluator 仅计算 hard MAE。未经正式模型验收不得启动长训练或使用正式测试集调参。
+
+## 所有实验 Shell 入口默认后台运行
+
+sh/ 下六个 start_*.sh 通过 nnunet_common.sh 统一后台化；不需要手工添加 nohup 或 &。数据转换、预处理、训练、恢复、验证、测试以及预测后的评价和可选 PNG 均在后台监督进程中顺序执行。原作者 CI 和集成测试脚本不是实验启动入口，保持原状。
+
+启动后终端立即显示 PID、LOG_FILE、PID_FILE、EXIT_FILE 和 tail -f 命令。PID 为监督整个流程的 Bash PID，不是 Python 子进程。日志位于项目 logs/，文件名为 DatasetXXX_Name_任务模式_时间戳_随机后缀.log；同名 .pid 保存后台 PID，.exitcode 在后台任务正常退出或可捕获的错误退出时写入实际退出码。0 表示流程成功，非 0 表示失败；文件尚不存在不等于成功（可能仍在运行或被强制终止）。训练 RUN_DIR 和测试 OUTPUT 会写入日志。测试目录保留 test.log 及 evaluation.log。只需按终端输出执行 tail -f 日志路径；Ctrl+C 仅退出 tail，不停止后台任务。使用 nohup 可避免 SIGHUP，不能防止服务器重启、强制杀进程或调度器回收资源。必须等准备任务 exitcode=0 且日志确认完成，再开始训练；不要对同一共享缓存同时启动重复准备，亦不要同时恢复/验证同一个训练目录。正式训练保护开关仍然有效，后台提交成功不代表真实模型验收通过。

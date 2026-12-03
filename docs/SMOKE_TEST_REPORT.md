@@ -27,3 +27,7 @@
 - preflight.py prepare/train/reserve：固定独立划分通过，划分交叉拒绝，模拟 Plans [64,96] batch=4 的目录命名和 config.json PASS。模拟 Plans 不是实际数据规划。
 - evaluate_native.py：完美匹配、单像素间隔 2（各向异性 spacing）、GT 空且有预测、双方空、有效计数 PASS；合成 ColonDB 真实读写 CSV/JSON，已知完美掩膜 Dice=1 HD95=0 PASS。此掩膜不是神经网络预测，不是正式指标。
 - Synapse NIfTI 转换、真实数据、GPU、真实模型实例化、正式 Shell 端到端、Overlay 依赖及生成效果、完整 Checkpoint 重载仍未运行或 BLOCKED；当前容器无 SimpleITK 和真实数据，不能宣称完成。其他未执行项目仍按原表 NOT RUN/BLOCKED。
+
+## 后台 Shell 独立测试
+
+本次对 sh/nnunet_common.sh 与六个启动脚本运行 bash -n，七个文件 PASS。使用隔离临时目录及模拟 Python CLI（没有启动实际 nnU-Net 网络、GPU 或真实数据训练）执行两个数据集的 prepare/train/test 六个入口，以及 resume/validate：全部提交后立即返回、独立 PID/日志/退出码文件正确，正常模拟任务退出码 0。Synapse prepare 模拟长任务在父进程已退出后发送 SIGHUP，仍正常完成；预测模拟退出 17 时评价未执行且退出码记录 17；模拟评价失败退出 19 时退出码记录 19；无 ALLOW_FORMAL_TRAIN=1 的 train/resume 在提交前拒绝。测试的公共脚本 Git blob 为 2e26d2744c410d322eec4b5767bb151bd6be4bf5。以上仅验证 Shell 后台调度及错误传播，真实服务器、GPU、数据及模型验收状态保持不变。
