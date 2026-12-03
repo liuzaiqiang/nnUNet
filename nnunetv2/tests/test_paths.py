@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from nnunetv2.paths import nnUNet_preprocessed, nnUNet_raw, nnUNet_results, DEFAULT_DATA_ROOT, PROJECT_DIR
+from nnunetv2.paths import nnUNet_preprocessed, nnUNet_raw, nnUNet_results, DEFAULT_DATA_ROOT, PROJECT_DIR, DEFAULT_PRETRAINED_ROOT, resolve_pretrained_weight
 from nnunetv2.utilities.dataset_name_id_conversion import find_candidate_datasets
 
 
@@ -49,6 +49,13 @@ class TestPaths(unittest.TestCase):
 
 
 class TestCheckoutDefaults(unittest.TestCase):
+    def test_pretrained_defaults_and_override(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(resolve_pretrained_weight("checkpoint.pth"), str(DEFAULT_PRETRAINED_ROOT / "checkpoint.pth"))
+            self.assertEqual(resolve_pretrained_weight("/tmp/checkpoint.pth"), "/tmp/checkpoint.pth")
+        with patch.dict(os.environ, {"PRETRAINED_DIR": "/tmp/shared_weights"}, clear=True):
+            self.assertEqual(resolve_pretrained_weight("checkpoint.pth"), "/tmp/shared_weights/checkpoint.pth")
+
     def test_shared_paths(self):
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(os.fspath(nnUNet_raw), str(DEFAULT_DATA_ROOT / 'nnUNet_raw'))

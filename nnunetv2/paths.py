@@ -21,6 +21,20 @@ SHARED_ROOT = (PROJECT_DIR / '../../../../').resolve()
 DEFAULT_DATA_ROOT = SHARED_ROOT / 'data'
 DEFAULT_PRETRAINED_ROOT = SHARED_ROOT / 'pretrained_pth'
 
+
+def resolve_pretrained_weight(value):
+    """相对预训练权重以共享目录为基准；绝对路径保持显式指定语义。
+
+    本函数仅用于新训练的可选预训练输入，不参与恢复或测试 checkpoint 定位。
+    默认从头训练时不会调用，也不会自动搜索任何权重。文件是否存在及格式
+    兼容性由调用入口和原生 checkpoint 读取器校验。
+    """
+    path = Path(value).expanduser()
+    if path.is_absolute():
+        return str(path)
+    root = Path(os.environ.get('PRETRAINED_DIR', str(DEFAULT_PRETRAINED_ROOT))).expanduser()
+    return str((root / path).resolve())
+
 """
 PLEASE READ documentation/setting_up_paths.md FOR INFORMATION TO HOW TO SET THIS UP
 """

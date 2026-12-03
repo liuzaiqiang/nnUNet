@@ -129,12 +129,17 @@ def main():
             (work / part).mkdir()
         fn = stage_synapse if args.kind == "synapse" else stage_colondb
         ids, manifest, channels, ending, reader = fn(args.source.resolve(), work)
-        require(all(ids.values()), "train/val/test 均需非空")
+        if args.kind == "synapse":
+            require(len(ids["train"]) == 18 and not ids["val"] and len(ids["test"]) == 12,
+                    "Synapse manifest 必须为 18 train / 12 test，不手工抽取 val；原生五折由 preflight 生成")
+        else:
+            require(all(ids.values()), "ColonDB train/val/test 均需非空")
         dataset = {"channel_names": channels, "labels": LABELS[args.kind], "numTraining": len(ids["train"]) + len(ids["val"]),
                    "file_ending": ending, "overwrite_image_reader_writer": reader}
         (work / "dataset.json").write_text(json.dumps(dataset, ensure_ascii=False, indent=2), encoding="utf-8")
         (work / "source_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-        (tmp_prep / "splits_final.json").write_text(json.dumps([{"train": ids["train"], "val": ids["val"]}], indent=2), encoding="utf-8")
+        if args.kind == "colondb":
+            (tmp_prep / "splits_final.json").write_text(json.dumps([{"train": ids["train"], "val": ids["val"]}], indent=2), encoding="utf-8")
         # 不覆盖已有目录，异常时仅清理本程序创建的临时目录；发布两目录非事务，失败需人工处理。
         require(not raw.exists() and not prep.exists(), "发布时发现目录冲突")
         work.rename(raw)

@@ -13,3 +13,7 @@
 9. research/evaluate_native.py：独立指标、CSV/JSON、可选可视化和错误图；合成指标及 ColonDB 完美掩膜 CSV/JSON 测试 PASS，真实 3D/overlay 未测试。测试入口增加 EVALUATE/SAVE_PNG；原生预测不改变。
 
 10. sh/nnunet_common.sh：为六个公开实验入口统一 nohup 后台监督整个任务，包括数据准备、训练、恢复、验证、测试和预测后的独立评价/绘图；唯一日志、PID 文件、实际退出码，训练日志不重复落盘；保留原生模型、训练参数和正式训练保护。七个脚本 bash -n 通过；使用模拟 Python CLI 验证后台生命周期、SIGHUP 和错误传播，不代表实际模型/GPU 验收。
+
+11. Synapse 恢复原作者五折规则；固定外部 18/12，使用官方 generate_crossval_split，不手工分 val；ColonDB 不变。旧单折文件拒绝覆盖。新增默认原生数据集编号、上四级 Synapse manifest 路径、Trainer/SGD/预训练标识等核心参数目录；恢复/测试核对 config 元数据。原生 CLI 使用受保护主模块入口。七个研究 shell 的核心参数补充中文解释，后台逻辑保留。新增后台 Conda 安装脚本 install_nnunet.sh；更新学习手册和运行说明。尚未完成全项目每行 200 字注释，目标 GPU 环境及真实数据未运行。
+
+12. paths.py 增加预训练相对路径解析，原生 load_pretrained_weights 接入，新增默认与显式路径测试；绝对路径不变，恢复/测试路径不变。旧 CLI 相对路径改为共享根语义，若需指定当前目录请使用绝对路径。

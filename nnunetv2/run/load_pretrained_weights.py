@@ -3,6 +3,7 @@ from torch._dynamo import OptimizedModule
 from torch.nn.parallel import DistributedDataParallel as DDP
 import torch.distributed as dist
 
+from nnunetv2.paths import resolve_pretrained_weight
 from nnunetv2.utilities.checkpoints import load_network_weights
 from nnunetv2.utilities.ddp import get_ddp_topology
 
@@ -27,6 +28,8 @@ def load_pretrained_weights(network, fname, verbose=False):
         map_location = None
     # an nnU-Net checkpoint in either format (checkpoint_final.pth also finds checkpoint_final.safetensors and vice
     # versa), or a safetensors file that holds just a state dict
+    # 仅预训练输入的相对路径解析到共享 pretrained_pth；恢复和推理仍使用原生训练目录。
+    fname = resolve_pretrained_weight(fname)
     pretrained_dict = load_network_weights(fname, map_location=map_location)
 
     skip_strings_in_pretrained = [

@@ -37,7 +37,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset")
     parser.add_argument("kind", choices=LABELS)
-    parser.add_argument("action", choices=["prepare", "train", "reserve"])
+    parser.add_argument("action", choices=["prepare", "train", "reserve", "verify"])
     args = parser.parse_args()
     raw = Path(os.environ["nnUNet_raw"]) / args.dataset
     prep = Path(os.environ["nnUNet_preprocessed"]) / args.dataset
@@ -54,10 +54,34 @@ def main():
     require(len(train) == dataset["numTraining"], "numTraining 与实际训练案例数量不同")
     require(not train & test, "训练/验证候选与测试 case ID 重叠")
     split_path = prep / "splits_final.json"
+    fold = int(os.environ.get("FOLD", "0"))
+    if args.kind == "synapse":
+        require(len(train) == 18 and len(test) == 12, "Synapse 必须保留外部 18/12 病例划分")
+        # 与原作者 do_split 完全相同的排序、seed 和 KFold 实现，不从外部 12 例选权重。
+        from nnunetv2.utilities.crossval_split import generate_crossval_split
+        expected = generate_crossval_split(sorted(train), seed=12345, n_splits=5)
+        require(0 <= fold < 5, "Synapse fold 必须为 0..4")
+        if not split_path.exists():
+            require(args.action == "prepare", "先执行 prepare 生成原生五折")
+            prep.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=prep, delete=False) as f:
+                json.dump(expected, f, indent=2)
+                temp = Path(f.name)
+            try:
+                # 原子发布且不覆盖其他任务已生成的文件。
+                try:
+                    os.link(temp, split_path)
+                except FileExistsError:
+                    pass
+            finally:
+                temp.unlink()
+        require(read_json(split_path) == expected, "现有 splits_final.json 不是原生五折；请先备份旧划分并重新 prepare，禁止静默覆盖")
+    else:
+        require(fold == 0, "ColonDB 固定既有划分，只允许 fold 0")
     split_bytes = split_path.read_bytes()
     splits = json.loads(split_bytes)
-    require(isinstance(splits, list) and len(splits) == 1, "本实验要求唯一预先固定的 fold 0")
-    split = splits[0]
+    require(isinstance(splits, list) and len(splits) == (5 if args.kind == "synapse" else 1), "划分数量不符")
+    split = splits[fold]
     tr, va = split["train"], split["val"]
     require(isinstance(tr, list) and isinstance(va, list), "split 必须为列表")
     require(all(isinstance(x, str) for x in tr + va), "case ID 必须为字符串")
@@ -80,21 +104,44 @@ def main():
         return
     # 只使用本分支固定的原生默认 Trainer 的实质参数，避免把用户未生效的 shell 变量写进路径。
     root = Path(os.environ.get("OUTPUT_ROOT", "model_pth")).resolve()
-    run_base = root / args.dataset / "config_2d" / ("patch_" + "x".join(map(str, patch))) / f"batch_{batch}" / "epochs_1000" / "lr_0.01" / "fold_0"
+    weight = os.environ.get("PRETRAINED_WEIGHT", "")
+    weight_hash = None
+    if weight:
+        with open(weight, "rb") as stream:
+            weight_hash = hashlib.file_digest(stream, "sha256").hexdigest()
+    run_base = (root / args.dataset / "trainer_nnUNetTrainer" / "config_2d"
+                / ("patch_" + "x".join(map(str, patch))) / f"batch_{batch}"
+                / "epochs_1000" / "optimizer_SGD" / "lr_0.01"
+                / ("pretrain_" + (weight_hash[:12] if weight_hash else "none"))
+                / f"fold_{fold}")
+    if args.action == "verify":
+        run = Path(os.environ["RUN_DIR"]).resolve()
+        meta = read_json(run / "config.json")
+        expected_meta = {
+            "dataset": args.dataset, "kind": args.kind, "configuration": "2d", "fold": fold,
+            "patch_size": patch, "batch_size": batch,
+            "split_sha256": hashlib.sha256(split_bytes).hexdigest(),
+            "plans_sha256": hashlib.sha256(plans_path.read_bytes()).hexdigest(),
+            "dataset_json_sha256": hashlib.sha256((raw / "dataset.json").read_bytes()).hexdigest(),
+            "train": tr, "val": va, "test": sorted(test),
+        }
+        require(all(meta.get(k) == v for k, v in expected_meta.items()), "RUN_DIR 的数据、fold 或 Plans 与当前实验不一致")
+        print("RUN_DIR metadata verified:", run)
+        return
     run_base.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix=datetime.now().strftime("%Y%m%d%H%M%S_"), dir=run_base))
     metadata = {"dataset": args.dataset, "kind": args.kind, "configuration": "2d", "patch_size": patch,
-                "batch_size": batch, "epochs": 1000, "initial_lr": 0.01, "fold": 0,
+                "batch_size": batch, "epochs": 1000, "initial_lr": 0.01, "fold": fold,
+                "trainer": "nnUNetTrainer", "optimizer": "SGD", "weight_decay": 3e-5,
+                "momentum": 0.99, "split_seed": 12345 if args.kind == "synapse" else None,
                 "split_sha256": hashlib.sha256(split_bytes).hexdigest(),
                 "plans_sha256": hashlib.sha256(plans_path.read_bytes()).hexdigest(),
                 "dataset_json_sha256": hashlib.sha256((raw / "dataset.json").read_bytes()).hexdigest(),
                 "train": tr, "val": va, "test": sorted(test),
                 "git_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
                 "selection": "native validation EMA pseudo Dice", "status": "UNVALIDATED"}
-    weight = os.environ.get("PRETRAINED_WEIGHT", "")
     if weight:
-        with open(weight, "rb") as stream:
-            metadata["pretrained_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+        metadata["pretrained_sha256"] = weight_hash
         metadata["pretrained_weight"] = str(Path(weight).resolve())
     else:
         metadata["pretrained_weight"] = None

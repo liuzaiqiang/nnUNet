@@ -22,56 +22,96 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   printf '[START] %s worker_pid=%s\n' "$(date -Is)" "$$"
 fi
 # PROJECT_DIR 根据脚本位置解析，因此从其他目录启动也不会错读相对路径。
+# 参数详解：项目根目录由公共脚本自身的位置确定，不受当前终端所在目录影响。这个参数是公共资源、日志和模型结果三类路径的共同起点；将项目复制到其他服务器后只要保持目录层级约定即可使用。不要把 sh 目录当作项目根，也不要写死用户家目录，否则不同机器启动时容易读错数据。
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_DIR"
 # SHARED_ROOT 与 EMCAD 的 PROJECT_DIR/../../../../ 完全同一层级；允许显式覆盖各根目录。
+# 参数详解：共享资源根是项目根目录的第四级父目录，和参考 EMCAD 的路径定义一致。向上移动的是四个目录层级，而不是文件路径的四个字符。移动项目位置会改变解析结果，执行前应核对实际目录布局；在四级父目录没有 data 或 pretrained_pth 时，不能把缺失资源误认为空数据集。
 SHARED_ROOT="$(cd "$PROJECT_DIR/../../../.." && pwd)"
 # DATA_ROOT 指向公共原始数据的父目录，转换后的原生格式放独立子目录，不覆盖 EMCAD 数据。
+# 参数详解：公共原始数据的统一父目录，默认位于 SHARED_ROOT/data。允许在启动前显式传入 DATA_ROOT 适配其他磁盘。它不是 nnU-Net 的实际 imagesTr 目录；原生格式数据放在 nnUNet_raw 子目录，预处理缓存独立放在 nnUNet_preprocessed，以免转换覆盖 EMCAD 数据。
 DATA_ROOT="${DATA_ROOT:-$SHARED_ROOT/data}"
 # PRETRAINED_DIR 仅作为可选预训练权重的查找根目录；原生 nnU-Net 默认从头训练。
-PRETRAINED_DIR="${PRETRAINED_DIR:-$SHARED_ROOT/pretrained_pth}"
+# 参数详解：预训练参数文件的公共查找目录，默认 SHARED_ROOT/pretrained_pth。只有显式传入 PRETRAINED_WEIGHT 时才会使用它，不会自动扫描目录或按文件名猜测权重。nnU-Net 原生训练从头初始化；随意加载其他任务的权重可能改变比较的训练条件，因此必须记录来源和哈希。
+export PRETRAINED_DIR="${PRETRAINED_DIR:-$SHARED_ROOT/pretrained_pth}"
 # nnUNet_raw 是原生 dataset.json/imagesTr/labelsTr/imagesTs 数据目录，不是 NPZ/H5 目录。
+# 参数详解：nnU-Net 官方原生数据根路径，包含 DatasetXXX_Name/dataset.json、imagesTr、labelsTr、imagesTs 等目录。这个环境变量会被原生规划器及预测器读取。它不等于 EMCAD 的 NPZ/H5 目录，不能通过简单改名代替 NIfTI 或 PNG 格式转换。
 export nnUNet_raw="${nnUNet_raw:-$DATA_ROOT/nnUNet_raw}"
 # nnUNet_preprocessed 是官方 fingerprint、plans、采样位置和预处理缓存目录，所有运行共享同一版本。
+# 参数详解：预处理缓存根路径，保存数据指纹、官方 plans、splits_final.json 和训练采样使用的缓存。训练阶段应读取同一份规划和划分；重新运行预处理会影响实验输入，不能在旧训练仍执行时修改共享缓存。不要把测试病例放进 imagesTr 来便利验证。
 export nnUNet_preprocessed="${nnUNet_preprocessed:-$DATA_ROOT/nnUNet_preprocessed}"
 # OUTPUT_ROOT 是本项目独立训练结果根，和原始数据完全分离。
+# 参数详解：训练结果写入本项目 model_pth，和共享输入资产严格区分。这是输出根而不是预训练输入目录。实际训练目录会继续拼接数据集、Trainer、配置、真实 patch、batch、epoch、优化器、学习率、预训练哈希和 fold，最后增加唯一时间标识，避免不同实验覆盖。
 export OUTPUT_ROOT="${OUTPUT_ROOT:-$PROJECT_DIR/model_pth}"
 # PYTHON_BIN 必须是安装了本分支的独立环境；此处不自动修改 EMCAD 的 Conda。
+# 参数详解：指定真正执行 nnU-Net 的 Python 解释器，默认采用已经激活的 Conda 环境中的 python。启动前使用 conda activate nnunet；必要时可提供解释器绝对路径。后台进程继承启动时的环境，不会因为退出 SSH 自动切换 Python，导入检查将拒绝其他 nnU-Net 工作树。
 PYTHON_BIN="${PYTHON_BIN:-python}"
 # GPU 选择由调用者指定；物理 GPU 经过 CUDA_VISIBLE_DEVICES 映射为逻辑设备。
+# 参数详解：指定物理 GPU 对进程的可见顺序。例如设置为 1 时，物理第二张卡在 PyTorch 中通常映射成 cuda:0。该变量并不限制显卡功率，也不自动启动多卡分布式训练。当前入口采用单卡原生配置，需结合 nvidia-smi 核对资源占用。
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 # 关闭用户 site-packages 避免旧 nnU-Net 抢占本分支的模块。
+# 参数详解：设置为 1 防止用户级 site-packages 的旧依赖污染独立 Conda 环境。这项设置不改变网络结构和数值算法，目的是确保导入路径可追踪。仍应使用 pip check 及实际导入位置确认依赖，不能把此变量理解为完整环境隔离。
 export PYTHONNOUSERSITE=1
 # Python 日志即时写入文件，便于 tail -f 观察后台阶段及报错。
+# 参数详解：启用 Python 非缓冲输出，便于后台日志及时显示 epoch、异常和阶段状态。不会改变随机种子或模型预测结果。某些第三方库仍可能有独立缓冲机制，因此日志短暂无输出不能直接判定进程停止；还需查看 PID、GPU 和退出码。
 export PYTHONUNBUFFERED=1
 # 2d 为本次拟采用的单模型配置；官方允许其他配置，但不同配置不得直接混为相同实验。
+# 参数详解：官方模型配置名，当前科研入口仅允许 2d，以便与二维 EMCAD 比较。2d 指训练网络处理二维 patch，而不是将三维病例的所有评价拆成独立图片。patch 尺寸和 batch 由官方 Plans 决定；不应把 EMCAD 的 224 或 batch16 强制写入原生配置。
 CONFIG="${CONFIG:-2d}"
 # 默认 Trainer 使用原作者 1000 epoch、SGD、PolyLR、深监督；不以 EMCAD 的 AdamW/224 强制替换。
+# 参数详解：使用原作者默认 nnUNetTrainer，控制优化器、训练轮次、损失、增强、深监督及验证策略。当前代码固定该类，不允许通过目录名冒充另一个 Trainer。默认 1000 epoch、SGD、PolyLR 及初始学习率 0.01，具体实现以原始 Python 类为准。
 TRAINER=nnUNetTrainer
 # 官方 plans 标识与预处理缓存关联；本轮不允许替换为其他 planner 的 plans。
+# 参数详解：指定官方 nnUNetPlans 规划文件标识，关联网络拓扑、patch 大小、batch、spacing 及缓存。修改 plans 可能实际改变网络和训练资源需求，必须建立新实验记录。这里固定官方计划名称，参数不是 Shell 中随意设定的常量。
 PLANS=nnUNetPlans
-# 固定 fold 0 读取人工指定的 splits_final.json；不允许 all 或越界回落随机切分。
-FOLD=0
+# Synapse 原作者五折交叉验证，默认第一折，可显式选择 0..4；ColonDB 保留固定已有划分，禁止 all 或越界随机回退。
+# 参数详解：选择病例级交叉验证折号。Synapse 保留外部 18/12，原作者五折 seed=12345，仅在 18 例中抽取内部验证；默认 0，可设置 1 到 4。ColonDB 仍使用既有固定划分，只允许 0。不要使用 all，因为它会让训练和内部验证共用病例。
+export FOLD="${FOLD:-0}"
+if [[ "$DATASET_KIND" == synapse ]]; then
+  [[ "$FOLD" =~ ^[0-4]$ ]] || { echo 'Synapse FOLD must be 0..4' >&2; exit 2; }
+else
+  [[ "$FOLD" == 0 ]] || { echo 'ColonDB FOLD must be 0' >&2; exit 2; }
+fi
 # 预处理进程数只影响资源使用，不直接改变网络结构；较小默认值保护 CPU 内存。
+# 参数详解：准备和预测阶段的进程数量，默认 2，用来控制 CPU 并行、内存与数据读写压力。它不等于 PyTorch batch size，也不直接设置原生训练数据增强进程。增加数值未必更快，磁盘、CPU、内存都可能成为瓶颈，资源紧张时应先保持默认。
 WORKERS="${WORKERS:-2}"
 # 默认不加载预训练权重。相对路径仅在明确指定时从共享预训练根目录解析。
+# 参数详解：可选预训练文件名或绝对路径。空字符串表示原生随机初始化；相对文件名从公共 PRETRAINED_DIR 解析，绝对路径直接使用。加载前校验文件存在并记录 SHA256，恢复训练或验证应从 RUN_DIR 中读取已生成 checkpoint，而非重新加载预训练。
 PRETRAINED_WEIGHT="${PRETRAINED_WEIGHT:-}"
 # 原生 best 为验证集 EMA pseudo Dice 选择；最终测试必须预先固定权重而非挑选测试指标。
+# 参数详解：测试阶段明确选择已经生成的 checkpoint 文件，默认原生 checkpoint_best.safetensors；也支持 final 或旧版本 pth。best 的依据是内部验证 EMA pseudo Dice，并非外部测试表现。论文实验应预先固定选择标准，不得测试后反复切换挑最高指标。
 CHECKPOINT_NAME="${CHECKPOINT_NAME:-checkpoint_best.safetensors}"
 # 默认保留原作者 mirroring TTA；可在实验前显式设置 DISABLE_TTA=1，不能事后按测试指标挑选。
+# 参数详解：0 保留原作者的镜像测试时增强，1 显式关闭。它影响推理次数、耗时及预测数值，不会改变已训练权重。进行定量比较必须说明 TTA 设置，不能只给效果最好的结果；不同 TTA 状态的速度统计也不应直接混用。
 DISABLE_TTA="${DISABLE_TTA:-0}"
 # 指标默认在测试预测完成后独立计算；0 只做原生预测，不计算指标。禁止根据测试指标切换模型或重新选择权重。
+# 参数详解：1 表示预测成功后自动执行独立评价脚本，0 表示只保存原生预测。评价读取固定的 labelsTs，不影响训练、模型选择或网络权重。评价失败会由后台监督进程记录非零退出码，不能将预测成功误认为全部指标已经生成。
 EVALUATE="${EVALUATE:-1}"
 # SAVE_PNG=1 将为所有测试病例逐切片绘制论文叠加图及 FP/FN，可能明显增加磁盘和耗时。默认只生成真实无损预测和 CSV/JSON。
+# 参数详解：1 表示额外输出每个病例逐切片叠加图、原始标签和误差图，0 默认关闭以控制磁盘空间与绘图时间。此项不改变原始预测。生成论文图时应固定同一病例与切片、颜色和展示设置，避免根据模型效果挑选有利样本。
 SAVE_PNG="${SAVE_PNG:-0}"
 # 概率文件较大，默认关闭；开启时仍保存原始预测标签图。
+# 参数详解：1 额外保存原生预测概率文件，0 只保留离散预测。概率文件可能远大于标签图，占用更多磁盘空间。当前独立评价的 MAE 是二值掩膜计算的 hard MAE，不会因为打开该开关自动变成概率 MAE。
 SAVE_PROBABILITY="${SAVE_PROBABILITY:-0}"
 # MODE=validate 或 resume 复用原先的 RUN_DIR；新建训练默认 train。
+# 参数详解：训练入口的运行模式，train 创建独立实验，resume 继续已有训练，validate 使用内部验证集评估选定权重。后两者必须指定 RUN_DIR；它们不创建新的训练参数目录，也不会自动采用其他目录的权重。外部测试由 test 入口单独执行。
 MODE="${MODE:-train}"
 # 防止尚未验收的入口误启动长训练，正式运行需显式确认；不代表已通过冒烟测试。
+# 参数详解：保护开关默认 0，避免未验收时误启动千轮长训练。只有完成真实数据、模型、GPU 验证且明确授权后设置为 1。该开关只是运行许可，不是通过科研验收的证明；恢复训练同样要求许可，数据准备和测试不受该训练保护开关限制。
 ALLOW_FORMAL_TRAIN="${ALLOW_FORMAL_TRAIN:-0}"
-# 每个数据集须提供明确的原生名称，如 Dataset801_Synapse；禁止猜测或复用错误的数据集编号。
-: "${NATIVE_DATASET:?请设置 NATIVE_DATASET=DatasetXXX_Name}"
+# 本分支默认数据集编号是约定值，不是作者公布的 BTCV 编号。已有其他编号时可显式覆盖。
+if [[ "$DATASET_KIND" == synapse ]]; then
+  # 参数详解：原生数据集目录名，801 Synapse 和 802 ColonDB 是本分支约定编号，非原作者指定的公开数据集 ID。可显式覆盖成已审计的 DatasetXXX_Name。不要将不同数据映射到相同编号；官方查找器可能因此无法唯一定位目录。
+  NATIVE_DATASET="${NATIVE_DATASET:-Dataset801_Synapse}"
+else
+  # 参数详解：原生数据集目录名，801 Synapse 和 802 ColonDB 是本分支约定编号，非原作者指定的公开数据集 ID。可显式覆盖成已审计的 DatasetXXX_Name。不要将不同数据映射到相同编号；官方查找器可能因此无法唯一定位目录。
+  NATIVE_DATASET="${NATIVE_DATASET:-Dataset802_ColonDB}"
+fi
+# 清单默认也在上四级公共 data 内；实际 NIfTI 清单需提前准备，禁止猜测病例编号和标签映射。
+# 参数详解：默认读取上四级 data/Synapse/nnunet_manifest.json。该文件需要列出真实 30 个病例、图像和标签路径，18 个标 train、12 个标 test；不额外标 val。原生五折由官方函数生成。只有 NPZ/H5 时不能虚构 CT HU 或物理空间来生成清单。
+SYNAPSE_MANIFEST="${SYNAPSE_MANIFEST:-$DATA_ROOT/Synapse/nnunet_manifest.json}"
+# 参数详解：默认读取上四级 data/polyp/target/ColonDB，按参考 EMCAD 已经准备的 train/val/test 目录转换。每个目录必须有 images 和 masks，且 ID 一一对应。该路径不会覆盖原数据；转换器检查重复 ID、解码图像及标签值，但仍需审计视频级泄漏。
+COLONDB_SOURCE="${COLONDB_SOURCE:-$DATA_ROOT/polyp/target/ColonDB}"
 [[ "$NATIVE_DATASET" =~ ^Dataset[0-9]{3}_[A-Za-z0-9_-]+$ ]] || { echo 'invalid NATIVE_DATASET' >&2; exit 2; }
 [[ "$WORKERS" =~ ^[1-9][0-9]*$ ]] || exit 2
 [[ "$CONFIG" == 2d ]] || { echo '本轮入口仅允许 2d；其他配置需要独立审计' >&2; exit 2; }
@@ -94,7 +134,7 @@ if [[ "$BACKGROUND_WORKER" == 0 ]]; then
   fi
   command -v nohup >/dev/null
   mkdir -p "$PROJECT_DIR/logs"
-  JOB_LOG_FILE="$(mktemp "$PROJECT_DIR/logs/${NATIVE_DATASET}_${JOB_MODE}_$(date +%Y%m%d%H%M%S)_XXXXXXXX.log")"
+  JOB_LOG_FILE="$(mktemp "$PROJECT_DIR/logs/${NATIVE_DATASET}_${JOB_MODE}_fold${FOLD}_$(date +%Y%m%d%H%M%S)_XXXXXXXX.log")"
   JOB_PID_FILE="${JOB_LOG_FILE%.log}.pid"
   JOB_EXIT_FILE="${JOB_LOG_FILE%.log}.exitcode"
   # stdin 使用 /dev/null，stdout/stderr 直接进入日志；nohup 忽略终端挂断信号，退出 Xshell 不会因 SIGHUP 结束任务。
@@ -105,8 +145,8 @@ if [[ "$BACKGROUND_WORKER" == 0 ]]; then
   printf '查看日志: tail -f %q\n' "$JOB_LOG_FILE"
   exit 0
 fi
-# 不调用 PATH 上可能属于其他环境的 nnUNetv2_*，而是直接调用本分支注册的 Python 函数。
-run_cli() { "$PYTHON_BIN" -u -c "from $1 import $2; $2()" "${@:3}"; }
+# 通过带 __main__ 保护的入口执行原生 CLI，避免多进程 spawn 重复执行父进程入口。
+run_cli() { "$PYTHON_BIN" -u research/native_cli.py "$@"; }
 # 验证实际导入的是本工作树，避免使用 pip 安装的另一个版本。
 "$PYTHON_BIN" -c 'import nnunetv2, pathlib; assert pathlib.Path(nnunetv2.__file__).resolve().parent == pathlib.Path.cwd()/"nnunetv2", nnunetv2.__file__'
 # 独立的纯标准库预检：确保固定划分覆盖原生训练案例、测试病例不参与训练；不代表实际文件内容或患者级审计已通过。
@@ -120,14 +160,13 @@ case "$ACTION" in
     # 若目标原生目录还不存在，ColonDB 直接读取 EMCAD 的固定划分；Synapse 必须有真实 NIfTI 病例 manifest。
     if [[ ! -d "$nnUNet_raw/$NATIVE_DATASET" ]]; then
       if [[ "$DATASET_KIND" == colondb ]]; then
-        COLONDB_SOURCE="${COLONDB_SOURCE:-$DATA_ROOT/polyp/target/ColonDB}"
         "$PYTHON_BIN" research/stage_native.py "$NATIVE_DATASET" colondb "$COLONDB_SOURCE"
       else
-        : "${SYNAPSE_MANIFEST:?需要独立病例划分和真实 NIfTI 的 manifest JSON；拒绝从 test_vol 选权重}"
+        test -s "$SYNAPSE_MANIFEST" || { echo "缺少 18/12 原生 NIfTI manifest: $SYNAPSE_MANIFEST" >&2; exit 2; }
         "$PYTHON_BIN" research/stage_native.py "$NATIVE_DATASET" synapse "$SYNAPSE_MANIFEST"
       fi
     fi
-    # 必须在预处理前建立人工划分并通过校验；官方规划仍使用 imagesTr 全体（含验证），需在论文声明。
+    # Synapse 调用原生五折算法，ColonDB 检查已有划分；官方规划使用 imagesTr 全体（含内部验证）。
     preflight prepare
     ID="${NATIVE_DATASET:7:3}"
     run_cli nnunetv2.experiment_planning.plan_and_preprocess_entrypoints plan_and_preprocess_entry -d "$((10#$ID))" -c "$CONFIG" -np "$WORKERS" --verify_dataset_integrity
@@ -148,6 +187,8 @@ case "$ACTION" in
         ;;
       resume|validate)
         : "${RUN_DIR:?请设置原训练 RUN_DIR}"
+        export RUN_DIR
+        preflight verify
         test -d "$RUN_DIR/$NATIVE_DATASET/${TRAINER}__${PLANS}__${CONFIG}/fold_$FOLD"
         if [[ "$MODE" == resume ]]; then
           [[ "$ALLOW_FORMAL_TRAIN" == 1 ]] || exit 2
@@ -168,6 +209,8 @@ case "$ACTION" in
     preflight train
     # 测试必须显式指定训练目录，不扫描测试表现最好的权重；输出独立，原权重不覆盖。
     : "${RUN_DIR:?请设置原训练 RUN_DIR}"
+    export RUN_DIR
+    preflight verify
     model="$RUN_DIR/$NATIVE_DATASET/${TRAINER}__${PLANS}__${CONFIG}"
     [[ "$CHECKPOINT_NAME" == checkpoint_best.safetensors || "$CHECKPOINT_NAME" == checkpoint_final.safetensors || "$CHECKPOINT_NAME" == checkpoint_best.pth || "$CHECKPOINT_NAME" == checkpoint_final.pth ]] || exit 2
     test -s "$model/fold_$FOLD/$CHECKPOINT_NAME"

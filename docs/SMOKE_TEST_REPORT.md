@@ -31,3 +31,7 @@
 ## 后台 Shell 独立测试
 
 本次对 sh/nnunet_common.sh 与六个启动脚本运行 bash -n，七个文件 PASS。使用隔离临时目录及模拟 Python CLI（没有启动实际 nnU-Net 网络、GPU 或真实数据训练）执行两个数据集的 prepare/train/test 六个入口，以及 resume/validate：全部提交后立即返回、独立 PID/日志/退出码文件正确，正常模拟任务退出码 0。Synapse prepare 模拟长任务在父进程已退出后发送 SIGHUP，仍正常完成；预测模拟退出 17 时评价未执行且退出码记录 17；模拟评价失败退出 19 时退出码记录 19；无 ALLOW_FORMAL_TRAIN=1 的 train/resume 在提交前拒绝。测试的公共脚本 Git blob 为 2e26d2744c410d322eec4b5767bb151bd6be4bf5。以上仅验证 Shell 后台调度及错误传播，真实服务器、GPU、数据及模型验收状态保持不变。
+
+## 本轮补充任务状态
+
+源码静态修改：原生 Synapse 五折、18/12 数量校验、核心超参数目录、恢复/测试元数据校验、默认资源路径和后台安装入口。此前后台合成测试对应旧提交，不自动继承为本轮代码运行 PASS。新安装脚本未在目标服务器执行；实际驱动、pip 求解、CUDA、真实病例训练与测试均 NOT RUN/BLOCKED。全项目逐行至少 200 字注释未完成。

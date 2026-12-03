@@ -6,14 +6,14 @@
 git fetch origin codex_deal_1
 git switch codex_deal_1
 git merge --ff-only origin/codex_deal_1
-conda create -n sld_nnunetv2 python=3.11 -y
-conda activate sld_nnunetv2
-python -m pip install -e .
+bash sh/install_nnunet.sh
+# 等安装日志中的 exitcode=0，并核实 GPU CHECK: PASS，再继续。
+conda activate nnunet
 python -m unittest nnunetv2.tests.test_paths
 for f in sh/*.sh; do bash -n "$f" || exit 1; done
 ```
 
-NATIVE_DATASET 必须由实际转换后的目录名提供，以下 801/802 仅示例编号，不代表服务器已有这些目录。先设置共享原生数据目录及独立 splits_final.json（见 DATASET_ADAPTATION.md）。
+本分支默认约定 Dataset801_Synapse、Dataset802_ColonDB，可通过 NATIVE_DATASET 覆盖，不能假设服务器已有这些目录。Synapse 默认读取上四级 data/Synapse/nnunet_manifest.json，清单须标注真实 18 train / 12 test 病例；prepare 自动调用原作者五折算法（见 DATASET_ADAPTATION.md）。
 
 ```bash
 SYNAPSE_MANIFEST=/实际病例级清单.json NATIVE_DATASET=Dataset801_Synapse bash sh/start_prepare_synapse.sh
@@ -32,7 +32,7 @@ RUN_DIR=/实际训练目录 NATIVE_DATASET=Dataset801_Synapse bash sh/start_test
 RUN_DIR=/实际训练目录 NATIVE_DATASET=Dataset802_ColonDB bash sh/start_test_colondb.sh
 ```
 
-RUN_DIR 来自训练入口输出；默认 checkpoint_best.safetensors，若原始权重确实为 .pth 则显式设置 CHECKPOINT_NAME。测试默认输出原生预测、日志与独立评价 CSV/JSON；设置 SAVE_PNG=1 才生成叠加图。模型输出位于 model_pth/数据集/config_2d/patch_真实尺寸/batch_真实批量/epochs_1000/lr_0.01/fold_0/时间随机后缀/原生数据集/Trainer__Plans__2d/fold_0。训练日志位于项目 logs/。验证和恢复使用原训练目录。已实现默认 nohup 后台运行、独立 PID 文件及退出码记录；TopN 和 seed 队列尚未实现。
+RUN_DIR 来自训练入口输出；默认 checkpoint_best.safetensors，若原始权重确实为 .pth 则显式设置 CHECKPOINT_NAME。测试默认输出原生预测、日志与独立评价 CSV/JSON；设置 SAVE_PNG=1 才生成叠加图。模型输出位于 model_pth/数据集/trainer_nnUNetTrainer/config_2d/patch_真实尺寸/batch_真实批量/epochs_1000/optimizer_SGD/lr_0.01/pretrain_none或哈希前缀/fold_折号/时间随机后缀/原生数据集/Trainer__Plans__2d/fold_折号。训练日志位于项目 logs/。验证和恢复使用原训练目录。已实现默认 nohup 后台运行、独立 PID 文件及退出码记录；TopN 和 seed 队列尚未实现。
 
 ### 独立评价及图片
 测试入口默认 EVALUATE=1，输出 evaluation/per_case_class.csv 和 summary.json，SAVE_PNG=0（避免逐切片大量绘图）。需要图片时在独立环境安装参考 EMCAD 同版本依赖：python -m pip install segmentation-mask-overlay==0.3.4。测试可设置 SAVE_PNG=1，也可不重新推理，在已经生成的固定预测目录上执行：
@@ -47,4 +47,13 @@ python research/evaluate_native.py /实际/nnUNet_raw/Dataset802_ColonDB /实际
 
 sh/ 下六个 start_*.sh 通过 nnunet_common.sh 统一后台化；不需要手工添加 nohup 或 &。数据转换、预处理、训练、恢复、验证、测试以及预测后的评价和可选 PNG 均在后台监督进程中顺序执行。原作者 CI 和集成测试脚本不是实验启动入口，保持原状。
 
-启动后终端立即显示 PID、LOG_FILE、PID_FILE、EXIT_FILE 和 tail -f 命令。PID 为监督整个流程的 Bash PID，不是 Python 子进程。日志位于项目 logs/，文件名为 DatasetXXX_Name_任务模式_时间戳_随机后缀.log；同名 .pid 保存后台 PID，.exitcode 在后台任务正常退出或可捕获的错误退出时写入实际退出码。0 表示流程成功，非 0 表示失败；文件尚不存在不等于成功（可能仍在运行或被强制终止）。训练 RUN_DIR 和测试 OUTPUT 会写入日志。测试目录保留 test.log 及 evaluation.log。只需按终端输出执行 tail -f 日志路径；Ctrl+C 仅退出 tail，不停止后台任务。使用 nohup 可避免 SIGHUP，不能防止服务器重启、强制杀进程或调度器回收资源。必须等准备任务 exitcode=0 且日志确认完成，再开始训练；不要对同一共享缓存同时启动重复准备，亦不要同时恢复/验证同一个训练目录。正式训练保护开关仍然有效，后台提交成功不代表真实模型验收通过。
+启动后终端立即显示 PID、LOG_FILE、PID_FILE、EXIT_FILE 和 tail -f 命令。PID 为监督整个流程的 Bash PID，不是 Python 子进程。日志位于项目 logs/，文件名为 DatasetXXX_Name_任务模式_fold折号_时间戳_随机后缀.log；同名 .pid 保存后台 PID，.exitcode 在后台任务正常退出或可捕获的错误退出时写入实际退出码。0 表示流程成功，非 0 表示失败；文件尚不存在不等于成功（可能仍在运行或被强制终止）。训练 RUN_DIR 和测试 OUTPUT 会写入日志。测试目录保留 test.log 及 evaluation.log。只需按终端输出执行 tail -f 日志路径；Ctrl+C 仅退出 tail，不停止后台任务。使用 nohup 可避免 SIGHUP，不能防止服务器重启、强制杀进程或调度器回收资源。必须等准备任务 exitcode=0 且日志确认完成，再开始训练；不要对同一共享缓存同时启动重复准备，亦不要同时恢复/验证同一个训练目录。正式训练保护开关仍然有效，后台提交成功不代表真实模型验收通过。
+
+## 本轮默认路径及 Synapse 划分更新
+
+- 直接执行 bash sh/start_prepare_synapse.sh 或 bash sh/start_prepare_colondb.sh 即使用默认数据集编号及公共路径；真实数据需要提前到位。数据及预训练权重默认上四级，训练生成的权重/日志留在项目本地，符合 EMCAD 参考目录布局。
+- Synapse 外部 18/12 固定。原生 KFold(shuffle=True, random_state=12345) 在 18 例生成五折；FOLD 默认 0，可设置 0..4。完整五折需要分别训练并按原生方法组织集成，不是一个 fold 就完成完整 nnU-Net。现有旧版单折 splits_final.json 会明确报错；备份旧划分到不被原生读取的文件名后，再运行 prepare 生成五折。不要在旧任务运行时修改共享缓存。旧训练目录不得套用新 split；resume/test 核对 config 中的 fold、病例列表、Plans 和数据集 JSON 哈希。
+- 测试/恢复仍显式指定 RUN_DIR，不自动猜测最佳权重。可用 FOLD=2 RUN_DIR=/实际折2目录 bash sh/start_test_synapse.sh。相对 PRETRAINED_WEIGHT 从公共 pretrained_pth 解析；默认空表示随机初始化。
+- 安装默认 Python 3.11、torch 2.8.0+cu126、torchvision 0.23.0+cu126，版本满足仓库约束，但不是原作者精确锁定的组合。GPU 驱动需支持 CUDA 12.6 wheel；实际安装、显卡驱动和依赖兼容性未在目标机器验证。安装脚本默认后台运行，输出总日志、阶段日志、PID 和 exitcode，已存在 nnunet 环境默认拒绝修改。REQUIRE_CUDA=0 允许无卡安装但不代表 GPU 验收通过。
+
+直接使用原生 CLI 的 -pretrained_weights 相对路径同样解析到 PRETRAINED_DIR（默认上四级 pretrained_pth）；若要从当前目录加载其他文件，请传入绝对路径。恢复与推理的 checkpoint 仍从显式 RUN_DIR/原生模型目录读取，不受此解析影响。原作者其他通用数据转换工具、模型下载工具和预训练专用 Trainer 仍有其各自明确的输入参数；本轮未声称整个仓库所有历史工具都改为无参数自动定位。
