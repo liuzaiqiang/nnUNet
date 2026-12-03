@@ -35,3 +35,13 @@
 ## 本轮补充任务状态
 
 源码静态修改：原生 Synapse 五折、18/12 数量校验、核心超参数目录、恢复/测试元数据校验、默认资源路径和后台安装入口。此前后台合成测试对应旧提交，不自动继承为本轮代码运行 PASS。新安装脚本未在目标服务器执行；实际驱动、pip 求解、CUDA、真实病例训练与测试均 NOT RUN/BLOCKED。全项目逐行至少 200 字注释未完成。
+
+### 本轮实际执行的隔离测试（不含 GPU/真实数据）
+
+当前容器不能直接克隆仓库（DNS 无法解析 github.com）；通过 GitHub 读取后逐字重建并核对 git hash-object。preflight.py=85de152c33770c9131e316b0170cda6bc70dbfb6，crossval_split.py=9c3f61cb12db39e6347f15d78a8381085b3073a0，native_cli.py=f5d1b246710a177afe9369d465b2668f5b19178c，paths.py=afad9192ac3f26fe66d829ee1555adb4eb9de809，install_nnunet.sh=6806b26ff8998c9a5baaad708b34b520661b3c18。四个 Python 文件 py_compile PASS，安装脚本 bash -n PASS。
+- 用 30 个占位文件而非真实 NIfTI 验证结构性预检：原生 5 折 (14/4,14/4,14/4,15/3,15/3)，验证覆盖全部十八例且互不重叠，外部十二例分离，fold 5 和旧单折文件拒绝 PASS。
+- 用模拟 Plans patch64x96/batch4，reserve 目录、pretrain_none、文件 SHA256 短标识、verify 正确 fold 与错误 fold 拒绝 PASS。
+- paths 默认项目上四级、data/nnUNet_raw、data/nnUNet_preprocessed、pretrained_pth、项目本地 model_pth、绝对路径和显式环境覆盖 PASS。
+- 公共 shell 去除纯注释和空行后的代码文本 FNV-1a（Unicode 字符）=0x1356f81，与 GitHub 提取结果一致；该代码 bash -n PASS。使用六个等价的三行启动入口与模拟 Python CLI、模拟预处理目录/模型文件，六项后台提交、fold 日志命名、退出状态 PASS；并非完整安装或真实 Python 原生 CLI 调用测试。
+- install_nnunet.sh 使用明确不存在的 CONDA_BASE 验证 nohup 启动、日志/PID、失败 exitcode=1，PASS；未实际下载、创建或修改 Conda 环境。真实 CUDA、依赖安装和模型验收仍 NOT RUN/BLOCKED。
+- 学习指南 NNUNET_MODEL_GUIDE.md 共 7774 个汉字（不含其他字符）。七个原有 Shell 核心参数已补充中文说明，但项目全部 Python/其他代码逐行至少 200 字注释未完成，不计为 PASS。
