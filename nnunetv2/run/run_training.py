@@ -18,6 +18,7 @@ from nnunetv2.utilities.checkpoints import CHECKPOINT_EXTENSION, find_checkpoint
 from nnunetv2.utilities.dataset_name_id_conversion import maybe_convert_to_dataset_name
 from nnunetv2.utilities.find_objects import recursive_find_trainer_class_by_name
 from nnunetv2.utilities.serialization import torch_load_restricted
+from nnunetv2.utilities.load_diagnostics import read_logged
 from torch.backends import cudnn
 import torch
 
@@ -92,9 +93,10 @@ def get_trainer_from_args(dataset_name_or_id: Union[int, str],
     # initialize nnunet trainer
     preprocessed_dataset_folder_base = join(nnUNet_preprocessed, maybe_convert_to_dataset_name(dataset_name_or_id))
     plans_file = join(preprocessed_dataset_folder_base, plans_identifier + '.json')
-    plans = load_json(plans_file)
+    plans = read_logged("training.plans", plans_file, load_json, plans_file)
     plans["continue_training"] = continue_training
-    dataset_json = load_json(join(preprocessed_dataset_folder_base, 'dataset.json'))
+    dataset_file = join(preprocessed_dataset_folder_base, 'dataset.json')
+    dataset_json = read_logged("training.dataset_json", dataset_file, load_json, dataset_file)
     nnunet_trainer = nnunet_trainer(plans=plans, configuration=configuration, fold=fold,
                                     dataset_json=dataset_json, device=device)
     return nnunet_trainer
@@ -151,6 +153,7 @@ def maybe_load_checkpoint(nnunet_trainer: nnUNetTrainer, continue_training: bool
         if expected_checkpoint_file is None:
             print("WARNING: Cannot continue training because there seems to be no checkpoint available to "
                   "continue from. Starting a new training...")
+            print("[LOAD_SKIPPED] kind=resume_checkpoint reason=no_checkpoint_found; native fallback=fresh_training", flush=True)
     elif validation_only and validation_with_best:
         # does not need checkpoint_final, so this also validates trainings that were stopped before they finished
         expected_checkpoint_file = find_checkpoint_file(join(nnunet_trainer.output_folder,
@@ -167,6 +170,8 @@ def maybe_load_checkpoint(nnunet_trainer: nnUNetTrainer, continue_training: bool
             if not nnunet_trainer.was_initialized:
                 nnunet_trainer.initialize()
             load_pretrained_weights(nnunet_trainer.network, pretrained_weights_file, verbose=True)
+        else:
+            print("[LOAD_SKIPPED] kind=pretrained_weights reason=not_configured; native initialization", flush=True)
         expected_checkpoint_file = None
 
     if expected_checkpoint_file is not None:

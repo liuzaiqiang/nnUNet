@@ -30,6 +30,7 @@ from nnunetv2.inference.sliding_window_prediction import compute_gaussian, \
 from nnunetv2.preprocessing.preprocessors.default_preprocessor import skip_seg_kwargs
 from nnunetv2.utilities.file_path_utilities import get_output_folder, check_workers_alive_and_busy
 from nnunetv2.utilities.checkpoints import find_checkpoint_file, load_checkpoint_file
+from nnunetv2.utilities.load_diagnostics import load_notice, read_logged
 from nnunetv2.utilities.find_objects import recursive_find_trainer_class_by_name
 from nnunetv2.utilities.helpers import empty_cache, dummy_context, is_optimized_module, \
     set_default_inductor_cache_dir, compile_available
@@ -86,18 +87,22 @@ class nnUNetPredictor(object):
         if use_folds is None:
             use_folds = nnUNetPredictor.auto_detect_available_folds(model_training_output_dir, checkpoint_name)
 
-        dataset_json = load_json(join(model_training_output_dir, 'dataset.json'))
-        plans = load_json(join(model_training_output_dir, 'plans.json'))
+        dataset_file = join(model_training_output_dir, 'dataset.json')
+        plans_file = join(model_training_output_dir, 'plans.json')
+        dataset_json = read_logged("inference.dataset_json", dataset_file, load_json, dataset_file)
+        plans = read_logged("inference.plans", plans_file, load_json, plans_file)
         plans_manager = PlansManager(plans)
 
         if isinstance(use_folds, str):
             use_folds = [use_folds]
 
         parameters = []
+        parameter_sources = []
         for i, f in enumerate(use_folds):
             f = int(f) if f != 'all' else f
+            checkpoint_source = join(model_training_output_dir, f'fold_{f}', checkpoint_name)
             checkpoint = load_checkpoint_file(
-                join(model_training_output_dir, f'fold_{f}', checkpoint_name), map_location=torch.device('cpu'),
+                checkpoint_source, map_location=torch.device('cpu'),
                 keys=('network_weights', 'trainer_name', 'init_args', 'inference_allowed_mirroring_axes'))
             if i == 0:
                 trainer_name = checkpoint['trainer_name']
@@ -106,6 +111,7 @@ class nnUNetPredictor(object):
                     'inference_allowed_mirroring_axes' in checkpoint.keys() else None
 
             parameters.append(checkpoint['network_weights'])
+            parameter_sources.append(checkpoint_source)
 
         configuration_manager = plans_manager.get_configuration(configuration_name)
         # restore network
@@ -141,7 +147,10 @@ class nnUNetPredictor(object):
         self.list_of_parameters = parameters
 
         # initialize network with first set of parameters, also see https://github.com/MIC-DKFZ/nnUNet/issues/2520
-        network.load_state_dict(parameters[0])
+        self._research_parameter_sources = dict(zip(map(id, parameters), parameter_sources))
+        with load_notice("inference.model_applied", parameter_sources[0],
+                         detail="state_dict successfully applied to inference network"):
+            network.load_state_dict(parameters[0])
 
         self.network = network
         self._loaded_parameters = (weakref.ref(network), parameters[0])
@@ -166,6 +175,7 @@ class nnUNetPredictor(object):
         self.plans_manager = plans_manager
         self.configuration_manager = configuration_manager
         self.list_of_parameters = parameters
+        self._research_parameter_sources = {}
         self.network = network
         # we don't know what network holds, so the first prediction loads parameters[0]
         self._loaded_parameters = None
@@ -529,7 +539,10 @@ class nnUNetPredictor(object):
         loaded = getattr(self, '_loaded_parameters', None)  # subclasses might not call our __init__
         if loaded is not None and loaded[0]() is module and loaded[1] is params:
             return
-        module.load_state_dict(params)
+        source = getattr(self, "_research_parameter_sources", {}).get(id(params), "<in-memory state_dict>")
+        with load_notice("inference.model_applied", source, once_key=id(params),
+                         detail="state_dict successfully applied to inference network"):
+            module.load_state_dict(params)
         self._loaded_parameters = (weakref.ref(module), params)
 
     @torch.inference_mode()

@@ -1437,6 +1437,15 @@ class nnUNetTrainer(object):
             check_checkpoint_storable(checkpoint)
 
     def load_checkpoint(self, checkpoint: Union[dict, str]) -> None:
+        from nnunetv2.utilities.load_diagnostics import load_notice, load_ok
+        checkpoint_source = checkpoint if isinstance(checkpoint, str) else "<in-memory checkpoint>"
+        with load_notice("training.checkpoint_restore", checkpoint_source,
+                         detail="network and available training state restored"):
+            self._load_checkpoint_with_diagnostics(checkpoint)
+        load_ok("training.checkpoint_epoch", checkpoint_source,
+                detail=f"current_epoch={self.current_epoch}; optimizer/scaler availability follows native warnings")
+
+    def _load_checkpoint_with_diagnostics(self, checkpoint: Union[dict, str]) -> None:
         if not self.was_initialized:
             self.initialize()
 
@@ -1472,12 +1481,16 @@ class nnUNetTrainer(object):
                 self.network.load_state_dict(new_state_dict)
         if 'optimizer_state' in checkpoint:
             self._load_optimizer_state(checkpoint['optimizer_state'])
+            from nnunetv2.utilities.load_diagnostics import load_ok
+            load_ok("training.optimizer_state", self.output_folder, detail="optimizer state restored")
         elif self.current_epoch < self.num_epochs:
             # checkpoint_final has no optimizer state. Only matters if training continues from it
             self.print_to_log_file(NO_OPTIMIZER_STATE_WARNING)
         if self.grad_scaler is not None:
             if checkpoint.get('grad_scaler_state') is not None:
                 self.grad_scaler.load_state_dict(checkpoint['grad_scaler_state'])
+                from nnunetv2.utilities.load_diagnostics import load_ok
+                load_ok("training.grad_scaler_state", self.output_folder, detail="AMP scaler state restored")
 
     def _load_optimizer_state(self, optimizer_state: dict) -> None:
         """
