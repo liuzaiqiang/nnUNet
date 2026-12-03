@@ -32,7 +32,7 @@ RUN_DIR=/实际训练目录 NATIVE_DATASET=Dataset801_Synapse bash sh/start_test
 RUN_DIR=/实际训练目录 NATIVE_DATASET=Dataset802_ColonDB bash sh/start_test_colondb.sh
 ```
 
-RUN_DIR 来自训练入口输出；默认 checkpoint_best.safetensors，若原始权重确实为 .pth 则显式设置 CHECKPOINT_NAME。测试只输出原生预测和日志，不自动生成统一指标及论文图。模型输出位于 model_pth/数据集/config_2d/patch_真实尺寸/batch_真实批量/epochs_1000/lr_0.01/fold_0/时间随机后缀/原生数据集/Trainer__Plans__2d/fold_0。训练日志位于项目 logs/。验证和恢复使用原训练目录。未实现自动后台 PID、TopN、seed 队列。
+RUN_DIR 来自训练入口输出；默认 checkpoint_best.safetensors，若原始权重确实为 .pth 则显式设置 CHECKPOINT_NAME。测试默认输出原生预测、日志与独立评价 CSV/JSON；设置 SAVE_PNG=1 才生成叠加图。模型输出位于 model_pth/数据集/config_2d/patch_真实尺寸/batch_真实批量/epochs_1000/lr_0.01/fold_0/时间随机后缀/原生数据集/Trainer__Plans__2d/fold_0。训练日志位于项目 logs/。验证和恢复使用原训练目录。未实现自动后台 PID、TopN、seed 队列。
 
 ### 独立评价及图片
 测试入口默认 EVALUATE=1，输出 evaluation/per_case_class.csv 和 summary.json，SAVE_PNG=0（避免逐切片大量绘图）。需要图片时在独立环境安装参考 EMCAD 同版本依赖：python -m pip install segmentation-mask-overlay==0.3.4。测试可设置 SAVE_PNG=1，也可不重新推理，在已经生成的固定预测目录上执行：
