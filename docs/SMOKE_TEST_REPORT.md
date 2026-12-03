@@ -88,3 +88,10 @@
 隔离 CPU 环境实际执行新增 launch_metadata.py：py_compile 通过；相同 JSON 双写、中文和空格及等号参数、seed=0、精确 argv、测试权重 SHA-256、原 config 不被修改、Git/GPU 可选探测缺失不阻塞记录均通过。没有执行真实 GPU 训练、推理或完整数据集验收。后续 Shell 联动检查单独记录。
 
 公共 Shell 去除注释及空行的执行代码 FNV-1a=0x022fbfcb，与隔离容器重建版本一致，bash -n PASS。新增 Python 文件 git hash-object=6e15bcfdd52b77507fcb2f048a8e0b1de2b81425，与远程 blob 一致。通过实际后台 worker 与模拟原生 CLI 联动验证 Synapse/ColonDB 的 train/test、Synapse prepare 均生成启动记录；训练/测试双写 JSON 一致、退出状态一致、实际测试参数及权重哈希正确、首次训练配置未覆盖、非 Synapse 不记录其他 TopN 参数。模拟预测失败19仍保留 JSON 和本地退出状态，PASS。一次长测试工具超时中断，未将其中的模拟训练失败场景计为通过；早期缺少权重的测试失败仅有原始日志和退出码，符合设计。真实 GPU、完整队列和 Conda 环境未运行。
+
+## 实际文件加载状态验证
+
+- 隔离容器逐字重建 load_diagnostics.py，git hash-object=b6929efa429a875444791f73210f44612dc98b26；py_compile PASS。实际 JSON、NPY mmap、NPZ 读取，重复成功一次、失败两次均输出、原异常保留，实际 PyTorch Linear state_dict 应用及维度不匹配不误报成功，PASS。
+- 逐字重建 load_pretrained_weights.py，git hash-object=83bdac556ea8ceb0f4ffd0095455bd4424c516c3；py_compile PASS。实际 CPU PyTorch 小网络 + Safetensors 文件（隔离测试以 safetensors.torch.load_file 替代完整 nnU-Net checkpoint 读取依赖，路径/DDP 依赖使用 stub）：兼容非分割层权重确实迁移，分割层未改，重复成功仅一次，尺寸不匹配、损坏文件、缺失文件均失败且不误报 applied，PASS。
+- 公共 Shell 执行代码去注释空行 FNV-1a=0xdc798fc4 与本地重建一致，bash -n PASS；实际函数检查缺失及空文件返回2并打印路径原因、非空文件通过而不提前打印 LOAD_OK，PASS。
+- 其余调用位置源码静态审查；本轮未运行完整 nnU-Net checkpoint 解码、恢复训练/预测、真实 Synapse/ColonDB、GPU 多进程或 TopN 端到端。容器缺少 batchgenerators、SimpleITK 等依赖，真实训练不得标记已验收。

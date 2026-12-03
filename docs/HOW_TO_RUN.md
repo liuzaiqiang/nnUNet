@@ -87,3 +87,15 @@ CONDA_BASE=/home/lzq/lzqEnvs/miniconda3 CONDA_ENV_PREFIX=nnunet bash sh/install_
 所有六个公开入口及队列子任务在后台日志打印 [LAUNCH SETTINGS]、[PARAM]、[COMMAND]；训练/恢复/内部验证在真正运行 CLI 前打印原 config.json。新 launch_metadata.py 只记录显式参数白名单，采集实际命令 argv、Python/Conda 及关键包版本、主机、Git 提交/分支/已跟踪文件变动、GPU 清单与驱动、配置文件 SHA-256。测试额外记录启动时选中 checkpoint 的 SHA-256、训练 seed、预测及独立评价命令；不读取图像像素、不初始化 CUDA、不转储整个环境。可选探测缺失或超时记为 error/null，不伪造值。仅启动时一次采集，非每 epoch。
 
 持久化路径：项目 logs/ 与对应 .log 同名的 .launch.json；训练、恢复、内部验证在 RUN_DIR/launch_records/本次日志名/launch.json 和 exit_status.txt；测试在 RUN_DIR/test_results/predict_随机后缀/launch.json 和 exit_status.txt。准备任务只存全局 launch.json，记录实际规划命令，转换命令写日志。早期激活或预检失败时可能还未生成 JSON，此时查询原 .log 和 .exitcode。所有记录在后台执行，不阻塞前台提交。恢复及测试不会覆盖首次 config.json。测试权重哈希是启动时读取的文件，勿同时修改该权重。Git dirty 状态不是完整源码快照，数据集 JSON/划分哈希也不是全部图像哈希。实际训练增强进程数、优化器、loss、AMP 等以原生 debug.json 和训练日志为准，WORKERS 为预处理/预测 worker 参数，不等同训练增强进程数。TopN 仍仅 Synapse；非 Synapse 不记录无效 TopN 参数。没有新增训练算法或改变原生超参数。
+
+## 文件加载状态诊断
+
+所有现有 Shell 实验入口的 stdout/stderr 继续写入原有日志。新增 [LOAD_OK]（已完成指定读取/写入网络步骤）、[LOAD_FAILED]（加载或检查失败，原异常继续抛出）、[LOAD_SKIPPED]（未配置预训练，或原生恢复无可用 checkpoint 而回退新训练）。日志包含时间、进程 PID、kind、source 路径和必要说明。不能把文件存在或 checkpoint 反序列化成功等同于模型权重成功应用：请查看 pretrained.model_applied、training.checkpoint_restore、inference.model_applied；pretrained.transfer_summary 记录成功迁移的 state_dict 条目数（不是独立参数量），原分割层保留。恢复另外记录实际 epoch、优化器/AMP 状态是否真正恢复，缺失训练状态仍遵循原作者逻辑及告警。测试/TopN 的独立预测子进程同样走原生加载入口，TopN 内的日志仍在各候选报告 inference.log/evaluation.log。
+
+配置 JSON、Plans、split、病例属性、原始图像/标签、预处理图像/标签、独立评价输入均在实际读取处记录；NPY/Blosc2 映射仅标记 open 成功，preprocessed.patch_read 在实际图像及标签裁剪读取后输出。频繁数据读取按进程、读取类型、数据目录或 dataloader 首次成功记录，不逐 epoch/patch 刷屏；多 worker 各有首次日志，异常不去重。关键权重和配置按进程及文件路径记录，推理参数应用按参数集记录。不同任务及独立 TopN 观察子进程有各自记录。未配置权重时明确标记跳过，不新增预训练。日志输出 stderr，避免污染预检返回的纯 RUN_DIR stdout。Shell 预检查缺失或空文件会明确报告 source 和原因。只添加日志钩子，不为检查成功额外读取权重/样本、不改变加载器安全限制、训练/测试参数或 TopN 机制；原始上游其他未适配的工具不承诺全部覆盖。
+
+快速筛选：
+
+```bash
+grep -E 'LOAD_OK|LOAD_FAILED|LOAD_SKIPPED' /实际路径/训练或测试.log
+```
